@@ -169,8 +169,8 @@ The current stable release is [v0.4.6](https://github.com/guliacer/SuYan/release
 
 | Format | Without optional components | Full local components |
 | --- | --- | --- |
-| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E5%AE%89%E8%A3%85%E7%89%88-%E6%97%A0%E4%BE%9D%E8%B5%96.exe) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E5%AE%89%E8%A3%85%E7%89%88-%E5%AE%8C%E6%95%B4%E4%BE%9D%E8%B5%96.exe) |
-| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E4%BE%BF%E6%90%BA%E7%89%88-%E6%97%A0%E4%BE%9D%E8%B5%96.zip) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E4%BE%BF%E6%90%BA%E7%89%88-%E5%AE%8C%E6%95%B4%E4%BE%9D%E8%B5%96.zip) |
+| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Installer-lite.exe) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Installer-full.exe) |
+| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-lite.zip) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-full.zip) |
 
 - **Without optional components**: Includes the Electron, Sharp, and Rust Core components required to run the app. FFmpeg and NSFW components can be installed in the app when needed.
 - **Full local components**: Also includes FFmpeg 6.0-suyan.1, the NSFW 1.0.0 model, and ONNX Runtime 1.27.0 for the corresponding offline media and content-rating features. Speech and upscaling models remain separate downloads; online image generation still requires your own service configuration.
@@ -180,7 +180,7 @@ Both mirrors have been updated with all four v0.4.6 packages:
 - [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): choose the installer / portable format and component edition by filename.
 - [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA): extraction code `bf8y`; choose the matching version directory.
 
-GitHub and the mirrors use the same files. Verify downloads against [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
+GitHub uses English asset filenames while the mirrors retain Chinese names; the four application packages have identical contents and SHA-256 hashes. Use the checksum list provided by the download channel. For GitHub, verify downloads against [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
 
 Run the installer and choose an installation directory, or extract the portable ZIP to a writable directory and run `素言.exe`. The app creates local `data\` and `logs\` folders on first launch. Before upgrading, quit SuYan and copy the complete existing `data\` folder outside the application directory; restore it after upgrading as needed.
 

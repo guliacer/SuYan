@@ -170,8 +170,8 @@
 
 | 使用方式 | 无依赖版 | 完整依赖版 |
 | --- | --- | --- |
-| 安装版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E5%AE%89%E8%A3%85%E7%89%88-%E6%97%A0%E4%BE%9D%E8%B5%96.exe) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E5%AE%89%E8%A3%85%E7%89%88-%E5%AE%8C%E6%95%B4%E4%BE%9D%E8%B5%96.exe) |
-| 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E4%BE%BF%E6%90%BA%E7%89%88-%E6%97%A0%E4%BE%9D%E8%B5%96.zip) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E4%BE%BF%E6%90%BA%E7%89%88-%E5%AE%8C%E6%95%B4%E4%BE%9D%E8%B5%96.zip) |
+| 安装版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Installer-lite.exe) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Installer-full.exe) |
+| 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-lite.zip) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-full.zip) |
 
 - **无依赖版**：包含软件启动必需的 Electron、Sharp 和 Rust Core，不预装 FFmpeg、NSFW 等可选组件，可在软件中按需安装。
 - **完整依赖版**：额外包含 FFmpeg 6.0-suyan.1、NSFW 1.0.0 模型及 ONNX Runtime 1.27.0，可离线使用对应的媒体处理和内容识别功能；语音与超分模型仍需按需安装，在线 AI 生图仍需自行配置服务。
@@ -181,7 +181,7 @@ GitHub 下载较慢时，可使用已同步 v0.4.6 四种 Windows 包的网盘�
 - [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a)：按文件名选择安装版 / 便携版和依赖版本。
 - [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA)：提取码 `bf8y`，选择对应的四版本目录。
 
-GitHub 与网盘使用同一批文件，下载后可对照随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。
+GitHub 附件使用英文文件名，网盘保留中文名；四个程序包内容及 SHA-256 完全一致。下载后可对照对应渠道随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。
 
 安装版按向导选择目录后启动；便携版解压到可写目录后运行 `素言.exe`。首次启动会在软件目录创建 `data\` 和 `logs\`。升级前请退出软件，将原目录中完整的 `data\` 文件夹复制到软件目录之外，升级后按需恢复。
 
