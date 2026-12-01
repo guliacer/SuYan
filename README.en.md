@@ -12,6 +12,14 @@ Keep artwork, videos, prompts, categories, tags, and creative plans together so 
 
 **Free forever · MIT licensed · No paid activation**
 
+## Download options
+
+| Source | Available version | Notes |
+| --- | --- | --- |
+| [GitHub Release v0.4.6](https://github.com/guliacer/SuYan/releases/tag/v0.4.6) | `v0.4.6` | Current stable release; four Windows packages |
+| [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | All four `v0.4.6` packages | Extraction code: `bf8y` |
+| [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a) | All four `v0.4.6` packages | View and download directly |
+
 <br />
 
 <img src="./photo/readme/library.png" alt="SuYan library" width="100%" />
@@ -149,7 +157,7 @@ When the generation task finishes, SuYan sends a completion notification through
 - Simplified Chinese is the default UI language; switch to English in System Settings. User prompts, tags, categories, and material content are not automatically translated.
 - First-use guidance covers each page's real controls, including import methods, prompt cards, canvas parameters, AI connections, system settings, and window controls.
 - Image viewing includes a restrained particle effect; dialog feedback, negative-prompt extraction, newline-aware document import, and system-settings layout were also refined.
-- Check official GitHub releases and choose update now, remind later, ignore this version, or never remind.
+- Automatically check official GitHub releases and choose update now, remind later, or ignore this specific version. Later stable releases still trigger reminders.
 
 <img src="./photo/readme/system-settings.png" alt="System settings" width="100%" />
 
@@ -157,18 +165,24 @@ When the generation task finishes, SuYan sends a completion notification through
 
 ### Use a release build
 
-Download the installer or portable build for the current release, `v0.4.0`, from [GitHub Releases](https://github.com/guliacer/SuYan/releases/tag/v0.4.0).
+The current stable release is [v0.4.6](https://github.com/guliacer/SuYan/releases/tag/v0.4.6) (2026-12-01). See the [changelog](#changelog) for changes since the previous public release, v0.4.4.
 
-`v0.4.0` provides four Windows packages: portable or installer, with either the standard runtime or the complete local optional components. Choose the edition that matches your workflow and offline media / content-rating needs, then verify the download with the included `SHA256SUMS.txt`.
+| Format | Without optional components | Full local components |
+| --- | --- | --- |
+| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E5%AE%89%E8%A3%85%E7%89%88-%E6%97%A0%E4%BE%9D%E8%B5%96.exe) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E5%AE%89%E8%A3%85%E7%89%88-%E5%AE%8C%E6%95%B4%E4%BE%9D%E8%B5%96.exe) |
+| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E4%BE%BF%E6%90%BA%E7%89%88-%E6%97%A0%E4%BE%9D%E8%B5%96.zip) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/%E7%B4%A0%E8%A8%80-v0.4.6-%E4%BE%BF%E6%90%BA%E7%89%88-%E5%AE%8C%E6%95%B4%E4%BE%9D%E8%B5%96.zip) |
 
-If GitHub downloads are slow, mirror downloads are also available:
+- **Without optional components**: Includes the Electron, Sharp, and Rust Core components required to run the app. FFmpeg and NSFW components can be installed in the app when needed.
+- **Full local components**: Also includes FFmpeg 6.0-suyan.1, the NSFW 1.0.0 model, and ONNX Runtime 1.27.0 for the corresponding offline media and content-rating features. Speech and upscaling models remain separate downloads; online image generation still requires your own service configuration.
 
-- [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): mirrors all four `v0.4.0` Windows packages
-- [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA): mirrors all four `v0.4.0` Windows packages, extraction code: `bf8y`
+Both mirrors have been updated with all four v0.4.6 packages:
 
-Choose the installer or portable file matching the required edition, then use the included `SHA256SUMS.txt` to verify the download.
+- [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): choose the installer / portable format and component edition by filename.
+- [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA): extraction code `bf8y`; choose the matching version directory.
 
-Run the installer and choose a directory, or extract the portable build to a writable folder and run `素言.exe`. The first launch creates `data\` and `logs\` beside the app.
+GitHub and the mirrors use the same files. Verify downloads against [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
+
+Run the installer and choose an installation directory, or extract the portable ZIP to a writable directory and run `素言.exe`. The app creates local `data\` and `logs\` folders on first launch. Before upgrading, quit SuYan and copy the complete existing `data\` folder outside the application directory; restore it after upgrading as needed.
 
 ### Develop locally
 
@@ -183,7 +197,7 @@ Useful checks:
 
 ```powershell
 pnpm typecheck
-pnpm test
+pnpm check:release-experience
 pnpm check:secrets
 pnpm check:empty-shell
 pnpm check:release-notes
@@ -201,7 +215,7 @@ Build installer and portable release artifacts:
 pnpm package:win:release
 ```
 
-Release artifacts must not include `data\`, `logs\`, API keys, account credentials, personal media, or private configuration. See [docs/Windows四版本打包.md](./docs/Windows四版本打包.md) for optional-component editions.
+Release artifacts contain no personal data, logs, API keys, or account credentials. Full-component packages include only signed public runtime components under `data/components`. See [docs/Windows四版本打包.md](./docs/Windows四版本打包.md) for optional-component editions.
 
 Before pushing or creating a GitHub Release, `pnpm check:release-notes` must pass. Once the Release exists, also run `pnpm check:release-notes:remote` to confirm that the Chinese / English description matches the remote body.
 
@@ -214,16 +228,28 @@ Before pushing or creating a GitHub Release, `pnpm check:release-notes` must pas
 
 ## Changelog
 
-### v0.4.4 (current version)
+### v0.4.6 (2026-12-01 / current stable release)
+
+Compared with the previous public release, `v0.4.4`, this version includes the unpublished 0.4.5 development work. See the [full release notes](docs/releases/v0.4.6.md) or [source comparison](https://github.com/guliacer/SuYan/compare/v0.4.4...v0.4.6).
+
+- **Global voice input and local recognition**: Customize a global shortcut to dictate into Ideas, Tasks, or a focused field in another app. Install, import offline, or switch local speech models, with recording, conversion, and failure feedback.
+- **SuYan Gallery and artwork submission**: Open the live Gallery from Resources while retaining details and scroll position across module switches. Open in SuYan returns to the material browser after import. Submit the current effect image with the edited title, prompt, and negative prompt, with sign-in, eligibility, and timeout feedback.
+- **Creative canvas presentation**: Bring the Gallery starfield into the canvas, retain pointer-following particles, add painting / viewing animations and restrained light particles, and present generated artwork in a coordinated frame.
+- **Continuous asset viewing**: Refine copy, editing, and processing actions, retain panel state and prompt-editor height, and restore the directory grid position when returning from the viewer.
+- **Ideas and task organization**: Put newly created entries first and reveal them automatically while preserving filters, ordering, and existing manual organization. Quick task entry and dictation create concise titles while retaining full descriptions.
+- **Account sessions and portable startup**: Refine direct authorization for email, Google, Linux.do, and GitHub, background renewal, and concurrent token persistence. Reject late authorization results after logout or cancellation. Isolate portable instances by their actual data directories and restore the main window on repeated launch.
+- **Version guidance, update reminders, and minor page refinements**: Add version-matched Chinese and English guidance while retaining completed unchanged tours. Check official releases automatically; ignoring one specific release does not suppress later versions.
+
+Verification scope: all four packages passed archive consistency, ASAR integrity, and SHA-256 checks. Full-component packages passed FFmpeg execution and offline NSFW inference. Full desktop sign-in with real accounts, long-term session retention, and live submission still need end-to-end verification; submission requires sign-in, eligibility, and an available Gallery service.
+
+### v0.4.4 (historical version)
 
 Compared with `v0.4.1`, this release focuses on directory browsing, asset details, and image viewing.
 
 - **Directory browsing**: Added a dedicated directory workspace with a directory tree, batch grouping, filtering, sorting, zooming, and descendant-folder control.
 - **Image viewing**: Added immersive mode with a frosted-glass background, hides the title bar only while immersive, and allows the prompt panel width to be dragged.
-- **Asset details**: Moved Export into the action row, adjusted Favorite and Select positions, and let asset count and size controls settle automatically based on panel state.
-- **Bottom controls**: Changed the status bar into a floating pill at the lower-right, keeping zoom and count information without taking a full row.
-- **Interface cleanup**: Moved "Include subfolders" into the More menu to reduce persistent toolbar clutter.
-- **Docs**: Added real screenshots to the directory-browsing section and documented how to widen the prompt panel.
+- **Asset details and viewing actions**: Integrated asset details, viewer actions, and bottom controls so browsing, filtering, zooming, and prompt reading work as one flow.
+- **Minor page refinements**: Unified toolbars, control placement, panel-state handling, and directory-browsing guidance to reduce persistent clutter and improve behavior across window sizes.
 
 ### v0.4.1 (historical version)
 

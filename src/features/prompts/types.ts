@@ -156,7 +156,17 @@ export type PromptCopyInput = {
   values?: Record<string, string>;
 };
 
+export type PromptLibraryWorkspaceFilter = "all" | "favorite" | "recent" | "frequent";
+
+export type PromptLibraryFilters = {
+  workspaceFilter: PromptLibraryWorkspaceFilter;
+  categoryFilter: string;
+  tagFilter: string;
+};
+
 export type PromptViewSettings = {
+  /** 上次停留的页签、分类和标签；null 表示旧配置尚未迁移。 */
+  libraryFilters: PromptLibraryFilters | null;
   sidebarMode: "expanded" | "compact" | "hidden";
   sidebarWidth: number;
   viewMode: "grid" | "list";
@@ -164,6 +174,10 @@ export type PromptViewSettings = {
   cardDensity: "compact" | "comfortable";
   todoSidebarVisible: boolean;
   todoSidebarWidth: number;
+  /** 用户主动拖动后的正向提示词编辑框高度；null 表示跟随卡片剩余空间。 */
+  promptDetailEditorHeight: number | null;
+  /** 只有用户主动拖动过编辑框后才为 true，避免把初次布局测量当成用户设置。 */
+  promptDetailEditorHeightCustomized: boolean;
 };
 
 export type PromptCategoryInput = Pick<PromptCategory, "name"> & Partial<Pick<PromptCategory, "icon" | "color" | "description">>;

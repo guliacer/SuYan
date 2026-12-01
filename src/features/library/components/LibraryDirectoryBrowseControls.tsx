@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, Check, FolderPlus, Grid2X2, LayoutDashboard, List, MoreHorizontal, PanelRight, RefreshCw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, FolderPlus, Grid2X2, LayoutDashboard, List, MoreHorizontal, RefreshCw, SlidersHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import { SidebarPanelIcon } from "@/components/ui/SidebarPanelIcon";
 import { useLocale } from "@/components/LocaleProvider";
 import type { LibraryDirectorySettings } from "../types/library";
 
@@ -44,7 +45,7 @@ export function LibraryDirectoryBrowseControls(p: Props) {
     <span aria-hidden="true" className="mx-1 h-4 border-l border-border" />
     <ControlIcon data-directory-sort-control active={open === "sort"} aria-expanded={open === "sort"} aria-haspopup="menu" icon={<span className="flex items-center"><List size={14} />{p.settings.sortDirection === "asc" ? <ArrowUp size={11} /> : <ArrowDown size={11} />}</span>} label={t("排序方式")} ref={sortRef} onClick={() => toggle("sort")} />
     <ControlIcon data-directory-filter-control active={activeFilters || open === "filter"} aria-expanded={open === "filter"} aria-haspopup="dialog" icon={<span className="relative"><SlidersHorizontal size={16} />{activeFilters ? <span className="absolute -right-1 -top-1 size-1.5 rounded-full bg-primary" /> : null}</span>} label={t("筛选素材")} ref={filterRef} onClick={() => toggle("filter")} />
-    <ControlIcon active={p.settings.showDetails} aria-pressed={p.settings.showDetails} icon={<PanelRight size={16} />} label={t("信息面板")} onClick={() => p.onChange({ showDetails: !p.settings.showDetails })} />
+    <ControlIcon active={p.settings.showDetails} aria-pressed={p.settings.showDetails} icon={<SidebarPanelIcon side="right" size={16} />} label={t("信息面板")} onClick={() => p.onChange({ showDetails: !p.settings.showDetails })} />
     <span aria-hidden="true" className="mx-1 h-4 border-l border-border" />
     <button aria-label={t("添加素材目录")} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/70 bg-background px-2.5 text-xs font-medium text-foreground outline-none transition-colors hover:border-primary/40 hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-40" disabled={p.isBusy} type="button" onClick={p.onAdd}><FolderPlus size={14} /><span>{t("添加目录")}</span></button>
     <ControlIcon active={open === "more"} aria-expanded={open === "more"} aria-haspopup="menu" icon={<MoreHorizontal size={17} />} label={t("更多目录操作")} ref={moreRef} onClick={() => toggle("more")} />

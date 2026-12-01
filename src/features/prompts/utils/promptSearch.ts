@@ -1,3 +1,4 @@
+import { compareCreationTimeNewestFirst, compareOrderKey } from "./promptOrder";
 import type { PromptCategory, PromptEntry } from "../types";
 
 export function searchPrompts(
@@ -50,8 +51,9 @@ export function sortPrompts(prompts: PromptEntry[], mode: "recent" | "created" |
   return [...prompts].sort((a, b) => {
     if (mode === "name") return a.title.localeCompare(b.title, "zh-CN");
     if (mode === "usage") return b.usageCount - a.usageCount;
-    const aTime = mode === "created" ? a.createdAt : mode === "updated" ? a.updatedAt : a.lastUsedAt ?? "";
-    const bTime = mode === "created" ? b.createdAt : mode === "updated" ? b.updatedAt : b.lastUsedAt ?? "";
+    if (mode === "created") return compareCreationTimeNewestFirst(a, b) || compareOrderKey(a.orderKey, b.orderKey);
+    const aTime = mode === "updated" ? a.updatedAt : a.lastUsedAt ?? "";
+    const bTime = mode === "updated" ? b.updatedAt : b.lastUsedAt ?? "";
     return bTime.localeCompare(aTime);
   });
 }

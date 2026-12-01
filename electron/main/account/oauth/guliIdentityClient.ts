@@ -10,6 +10,7 @@ import {
 } from "openid-client";
 import {
   ACCOUNT_IDENTITY_PROVIDER_IDS,
+  ACCOUNT_LOGIN_PROVIDER_IDS,
   ACCOUNT_ERROR_CODES,
   type AccountErrorCode,
   type AccountIdentity,
@@ -105,20 +106,27 @@ export async function buildGuliAuthorizationUrl(input: {
   nonce: string;
   codeChallenge: string;
   loginProvider?: AccountLoginProviderId;
+  screenHint?: "signup";
   /** 邮箱提示；不包含密码或任何凭据。由 Guli Identity 登录页负责预填。 */
   emailHint?: string;
-  /** 授权提示模式；交互式登录默认要求身份服务重新验证，不复用旧 SSO 账号。 */
+  /** Explicit reauthentication/account selection; required offline consent is composed below. */
   prompt?: AccountOAuthPrompt;
 }): Promise<string> {
+  if (input.loginProvider && !(ACCOUNT_LOGIN_PROVIDER_IDS as readonly string[]).includes(input.loginProvider)) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "不支持的登录渠道。");
+  }
   const config = getGuliIdentityConfig();
   const client = await getGuliClient(config);
+  // The deployed provider requires consent in the original request to retain offline_access.
+  // Its same-account/client grant policy reuses remembered authorization; never launch a second request.
+  const prompts = [...new Set([...(input.prompt ? [input.prompt] : []),
+    ...(config.scopes.split(/\s+/u).includes("offline_access") ? ["consent"] : [])])];
   const parameters: Record<string, string> = {
     response_type: "code",
     client_id: config.clientId,
     redirect_uri: config.redirectUri,
     scope: config.scopes,
-    // OIDC prompt 是空格分隔的列表：重新登录/选账号后仍必须确认授权。
-    prompt: [...new Set([input.prompt ?? "login", "consent"])].join(" "),
+    ...(prompts.length ? { prompt: prompts.join(" ") } : {}),
     state: input.state,
     nonce: input.nonce,
     code_challenge: input.codeChallenge,
@@ -126,6 +134,12 @@ export async function buildGuliAuthorizationUrl(input: {
   };
   if (input.loginProvider) {
     parameters.login_hint = input.loginProvider;
+  }
+  if (input.screenHint !== undefined) {
+    if (input.screenHint !== "signup" || input.loginProvider !== "email") {
+      throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "注册入口参数不正确。");
+    }
+    parameters.screen_hint = input.screenHint;
   }
   if (input.emailHint) {
     // Guli Identity 将 login_hint 保留为登录渠道枚举；邮箱预填使用独立扩展参数。
@@ -158,12 +172,26 @@ export async function exchangeGuliAuthorizationCode(
 
 async function sessionFromValidatedTokens(client: Client, tokenSet: TokenSet, issuer: string): Promise<AccountSession> {
   const claims = readVerifiedClaims(tokenSet);
+  const subject = typeof claims.sub === "string" ? claims.sub.trim() : "";
+  if (!subject || claims.iss !== issuer) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "登录凭证中的用户身份无效。");
+  }
   const accessToken = tokenSet.access_token;
   if (!accessToken) {
     throw new AccountError(
       ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR,
       "登录服务未返回访问令牌。",
     );
+  }
+
+  const refreshToken = tokenSet.refresh_token;
+  if (typeof refreshToken !== "string" || !refreshToken.trim()) {
+    logger.warn("account", "oauth-offline-access-missing", {
+      code: ACCOUNT_ERROR_CODES.OAUTH_OFFLINE_ACCESS_REQUIRED,
+      scopeReported: typeof tokenSet.scope === "string",
+      offlineScopeGranted: tokenSet.scope?.split(/\s+/u).includes("offline_access") ?? false,
+    });
+    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_OFFLINE_ACCESS_REQUIRED, "登录服务未授予保持登录权限，未返回长期凭据。请稍后重新授权。");
   }
 
   const claimedUser = await claimsToUser(client, tokenSet, claims, issuer);
@@ -180,8 +208,8 @@ async function sessionFromValidatedTokens(client: Client, tokenSet: TokenSet, is
   return {
     user,
     accessToken,
-    // 是否长期保持登录由服务端返回 refresh_token 决定；客户端不会自行生成会话。
-    refreshToken: tokenSet.refresh_token ?? "",
+    // A durable local session requires the refresh token issued for offline_access.
+    refreshToken,
     expiresAt: resolveExpiresAt(tokenSet),
   };
 }
@@ -223,6 +251,7 @@ export async function startGuliDeviceAuthorization() {
         const loginProvider = (["google", "linuxdo", "github"] as const).find((id) => amr.includes(id));
         return { ...session, loginProvider: loginProvider ?? "email" };
       } catch (error) {
+        if (error instanceof AccountError) throw error;
         const code = (error as { error?: string })?.error;
         if (code === "access_denied") throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_CANCELLED, "你已在浏览器取消设备授权。");
         if (code === "expired_token" || handle.expired()) throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_EXPIRED, "设备验证码已过期，请重新获取。");
@@ -400,8 +429,8 @@ export async function refreshGuliSession(
 ): Promise<AccountTokenPayload> {
   if (!refreshToken) {
     throw new AccountError(
-      ACCOUNT_ERROR_CODES.REFRESH_FAILED,
-      "当前登录没有可用的刷新令牌。",
+      ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR,
+      "当前登录没有可用的长期凭据，请重新登录。",
     );
   }
 
@@ -411,13 +440,19 @@ export async function refreshGuliSession(
     const tokenSet = await client.refresh(refreshToken);
     if (!tokenSet.access_token) {
       throw new AccountError(
-        ACCOUNT_ERROR_CODES.REFRESH_FAILED,
+        ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR,
         "登录服务未返回新的访问令牌。",
+      );
+    }
+    if (typeof tokenSet.refresh_token !== "string" || !tokenSet.refresh_token.trim() || tokenSet.refresh_token === refreshToken) {
+      throw new AccountError(
+        ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR,
+        "登录服务未轮换长期登录凭据，本地会话保持不变。",
       );
     }
     return {
       accessToken: tokenSet.access_token,
-      refreshToken: tokenSet.refresh_token ?? refreshToken,
+      refreshToken: tokenSet.refresh_token,
       expiresAt: resolveExpiresAt(tokenSet),
     };
   } catch (error) {
@@ -1079,7 +1114,7 @@ function mapOidcError(error: unknown, fallback: string): AccountError {
   const failure = readOidcConnectionFailure(error);
   if (failure?.kind === "service") {
     return new AccountError(
-      ACCOUNT_ERROR_CODES.PROVIDER_UNAVAILABLE,
+      ACCOUNT_ERROR_CODES.OAUTH_SERVICE_UNAVAILABLE,
       "身份服务暂不可用（HTTP " + failure.httpStatus + "），请稍后重试；若持续失败，请管理员检查身份服务及 Cloudflare 隧道。",
     );
   }
@@ -1092,16 +1127,17 @@ function mapOidcError(error: unknown, fallback: string): AccountError {
   if (failure?.kind === "certificate") {
     return new AccountError(ACCOUNT_ERROR_CODES.PROVIDER_UNAVAILABLE, "登录服务证书校验失败，请检查系统时间或联系管理员。");
   }
-  if (name === "access_denied" || name === "login_required") {
+  const normalizedError = name.toLowerCase().replace(/-/gu, "_");
+  if (["invalid_grant", "invalid_token", "account_disabled", "user_disabled", "account_suspended", "user_suspended", "account_deactivated", "user_deactivated"].includes(normalizedError)) {
+    return new AccountError(ACCOUNT_ERROR_CODES.REFRESH_FAILED, "登录已失效，请重新登录。");
+  }
+  if (normalizedError === "temporarily_unavailable" || normalizedError === "server_error" || normalizedError === "service_unavailable") {
+    return new AccountError(ACCOUNT_ERROR_CODES.OAUTH_SERVICE_UNAVAILABLE, "登录服务暂时不可用，请稍后自动重试。");
+  }
+  if (normalizedError === "access_denied" || normalizedError === "login_required") {
     return new AccountError(
       ACCOUNT_ERROR_CODES.OAUTH_CANCELLED,
       "已取消授权。",
-    );
-  }
-  if (name === "invalid_grant" || name === "invalid_token") {
-    return new AccountError(
-      ACCOUNT_ERROR_CODES.REFRESH_FAILED,
-      "登录已失效，请重新登录。",
     );
   }
   return new AccountError(ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR, fallback);

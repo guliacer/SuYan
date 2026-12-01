@@ -41,6 +41,7 @@ type Props = {
   autoFocus?: boolean;
   placeholder?: string;
   onChange: (html: string, text: string) => void;
+  registerTextInserter?: (insert: ((text: string) => void) | null) => void;
 };
 
 type ToolbarButtonProps = {
@@ -50,13 +51,14 @@ type ToolbarButtonProps = {
   disabled?: boolean;
 };
 
-export function RichTextEditor({ value, disabled = false, autoFocus = false, placeholder, onChange }: Props) {
+export function RichTextEditor({ value, disabled = false, autoFocus = false, placeholder, onChange, registerTextInserter }: Props) {
   const { t } = useLocale();
   const editorShellRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
   const replaceInputRef = useRef<HTMLInputElement | null>(null);
   const selectionRef = useRef<Range | null>(null);
+  const pendingVoiceTextRef = useRef<string[]>([]);
   const [isEmpty, setIsEmpty] = useState(() => !extractPromptText(value));
   const [imageState, setImageState] = useState<"idle" | "loading">("idle");
   const [findOpen, setFindOpen] = useState(false);
@@ -80,6 +82,29 @@ export function RichTextEditor({ value, disabled = false, autoFocus = false, pla
   useEffect(() => {
     if (autoFocus) editorRef.current?.focus();
   }, [autoFocus]);
+
+  useEffect(() => {
+    if (!registerTextInserter) return;
+    registerTextInserter((text) => {
+      if (!editorRef.current || mode !== "edit") {
+        pendingVoiceTextRef.current.push(text);
+        setMode("edit");
+        return;
+      }
+      restoreSelection();
+      document.execCommand("insertText", false, text);
+      syncValue();
+    });
+    return () => registerTextInserter(null);
+  }, [mode, onChange, registerTextInserter]);
+
+  useEffect(() => {
+    if (mode !== "edit" || disabled || pendingVoiceTextRef.current.length === 0) return;
+    const pending = pendingVoiceTextRef.current.splice(0);
+    restoreSelection();
+    for (const text of pending) document.execCommand("insertText", false, text);
+    syncValue();
+  }, [disabled, mode]);
 
   useEffect(() => {
     if (!findOpen) return;
@@ -117,8 +142,17 @@ export function RichTextEditor({ value, disabled = false, autoFocus = false, pla
   function restoreSelection(): void {
     const editor = editorRef.current;
     const range = selectionRef.current;
-    if (!editor || !range) {
-      editor?.focus();
+    if (!editor) return;
+    if (!range || !editor.contains(range.startContainer) || !editor.contains(range.endContainer)) {
+      selectionRef.current = null;
+      editor.focus();
+      const selection = window.getSelection();
+      const endRange = editor.ownerDocument.createRange();
+      endRange.selectNodeContents(editor);
+      endRange.collapse(false);
+      selection?.removeAllRanges();
+      selection?.addRange(endRange);
+      selectionRef.current = endRange.cloneRange();
       return;
     }
     editor.focus();

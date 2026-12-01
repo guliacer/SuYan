@@ -49,8 +49,6 @@ import img43 from "./images/gugagu/profile.webp?url";
 import img44 from "./images/linuxdo/charity.webp?url";
 import img45 from "./images/linuxdo/home.webp?url";
 import img46 from "./images/linuxdo/resources.webp?url";
-import img47 from "./images/mimo/dashboard.webp?url";
-import img48 from "./images/mimo/login.webp?url";
 import img49 from "./images/new-cross/checkin.webp?url";
 import img50 from "./images/new-cross/home.webp?url";
 import img51 from "./images/new-cross/models.webp?url";
@@ -132,8 +130,6 @@ const recommendationImageUrls: Record<string, string> = {
   "/images/linuxdo/charity.webp": img44,
   "/images/linuxdo/home.webp": img45,
   "/images/linuxdo/resources.webp": img46,
-  "/images/mimo/dashboard.webp": img47,
-  "/images/mimo/login.webp": img48,
   "/images/new-cross/checkin.webp": img49,
   "/images/new-cross/home.webp": img50,
   "/images/new-cross/models.webp": img51,

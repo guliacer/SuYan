@@ -23,7 +23,7 @@ import {
   normalizeAccountSite,
   normalizeWebsiteAccountContent,
 } from "../../../src/features/prompts/utils/promptAccount";
-import { createOrderKey } from "../../../src/features/prompts/utils/promptOrder";
+import { compareOrderKey, prependPromptEntries } from "../../../src/features/prompts/utils/promptOrder";
 import {
   parseAccountContent,
 } from "../../../src/features/prompts/utils/promptAccount";
@@ -224,10 +224,32 @@ function normalizePromptAccount(input: {
 
 export async function listPrompts(): Promise<PromptLibraryFile> { return enqueuePromptMutation(async () => listPromptsUnlocked()); }
 export async function createPrompt(input: PromptInput): Promise<PromptLibraryFile> {
-  return enqueuePromptMutation(async () => { const current = await listPromptsUnlocked(); const prompt = normalizePrompt({ ...input, source: input.source ?? "manual" }, undefined, current.entries.length, current.categories); const last = current.entries.reduce((result, entry) => result > entry.orderKey ? result : entry.orderKey, ""); const next = withEntries(current, [{ ...prompt, orderKey: createOrderKey(last, null) }, ...current.entries]); await persist(next); cache = next; return next; });
+  return enqueuePromptMutation(async () => {
+    const current = await listPromptsUnlocked();
+    const prompt = normalizePrompt({ ...input, source: input.source ?? "manual" }, undefined, current.entries.length, current.categories);
+    const next = withEntries(current, prependPromptEntries([prompt], current.entries));
+    await persist(next);
+    cache = next;
+    return next;
+  });
 }
 export async function createPrompts(inputs: PromptClipboardCreateInput[]): Promise<PromptLibraryFile> {
-  return enqueuePromptMutation(async () => { const current = await listPromptsUnlocked(); const existingContent = new Set(current.entries.map((entry) => entry.content.trim())); const created: PromptEntry[] = []; for (const input of inputs) { const content = input.content.trim(); if (!content || existingContent.has(content)) continue; existingContent.add(content); created.push(normalizePrompt({ ...input, source: "clipboard" }, undefined, current.entries.length + created.length, current.categories)); } if (!created.length) return current; const next = withEntries(current, [...created, ...current.entries]); await persist(next); cache = next; return next; });
+  return enqueuePromptMutation(async () => {
+    const current = await listPromptsUnlocked();
+    const existingContent = new Set(current.entries.map((entry) => entry.content.trim()));
+    const created: PromptEntry[] = [];
+    for (const input of inputs) {
+      const content = input.content.trim();
+      if (!content || existingContent.has(content)) continue;
+      existingContent.add(content);
+      created.push(normalizePrompt({ ...input, source: "clipboard" }, undefined, current.entries.length + created.length, current.categories));
+    }
+    if (!created.length) return current;
+    const next = withEntries(current, prependPromptEntries(created, current.entries));
+    await persist(next);
+    cache = next;
+    return next;
+  });
 }
 export async function updatePrompt(input: PromptUpdate): Promise<PromptLibraryFile> {
   return enqueuePromptMutation(async () => {
@@ -295,10 +317,29 @@ export async function readPromptAccount(id: string): Promise<PromptAccountView> 
   });
 }
 export async function duplicatePrompt(id: string): Promise<PromptLibraryFile> {
-  return enqueuePromptMutation(async () => { const current = await listPromptsUnlocked(); const existing = current.entries.find((prompt) => prompt.id === id); if (!existing) throw new AppError("PROMPT_NOT_FOUND", "灵感不存在。"); const copy = normalizePrompt({ ...existing, id: randomUUID(), title: `${existing.title}（副本）`, favorite: false, usageCount: 0, lastUsedAt: undefined, source: "duplicate", createdAt: undefined, updatedAt: undefined }, undefined, 0, current.categories); const next = withEntries(current, [copy, ...current.entries]); await persist(next); cache = next; return next; });
+  return enqueuePromptMutation(async () => { const current = await listPromptsUnlocked(); const existing = current.entries.find((prompt) => prompt.id === id); if (!existing) throw new AppError("PROMPT_NOT_FOUND", "灵感不存在。"); const copy = normalizePrompt({ ...existing, id: randomUUID(), title: `${existing.title}（副本）`, favorite: false, usageCount: 0, lastUsedAt: undefined, source: "duplicate", createdAt: undefined, updatedAt: undefined }, undefined, 0, current.categories); const next = withEntries(current, prependPromptEntries([copy], current.entries)); await persist(next); cache = next; return next; });
 }
 export async function reorderPrompts(input: PromptReorderInput): Promise<PromptLibraryFile> {
-  return enqueuePromptMutation(async () => { const current = await listPromptsUnlocked(); const selected = new Set(input.promptIds); const moving = current.entries.filter((entry) => selected.has(entry.id)); if (!moving.length) return current; if (input.targetCategoryId && !current.categories.some((category) => category.id === input.targetCategoryId)) throw new AppError("PROMPT_CATEGORY_NOT_FOUND", "目标灵感分类不存在。"); const remaining = current.entries.filter((entry) => !selected.has(entry.id)); const beforeIndex = input.beforePromptId ? remaining.findIndex((entry) => entry.id === input.beforePromptId) : -1; const afterIndex = input.afterPromptId ? remaining.findIndex((entry) => entry.id === input.afterPromptId) : -1; const insertAt = beforeIndex >= 0 ? beforeIndex : afterIndex >= 0 ? afterIndex + 1 : remaining.length; remaining.splice(insertAt, 0, ...moving.map((entry) => ({ ...entry, ...(input.targetCategoryId ? { categoryId: input.targetCategoryId } : {}), updatedAt: new Date().toISOString() }))); const next = withEntries(current, remaining.map((entry, index) => ({ ...entry, orderKey: String(index).padStart(10, "0") }))); await persist(next); cache = next; return next; });
+  return enqueuePromptMutation(async () => {
+    const current = await listPromptsUnlocked();
+    const selected = new Set(input.promptIds);
+    const ordered = [...current.entries].sort((left, right) => compareOrderKey(left.orderKey, right.orderKey));
+    const moving = ordered.filter((entry) => selected.has(entry.id));
+    if (!moving.length) return current;
+    if (input.targetCategoryId && !current.categories.some((category) => category.id === input.targetCategoryId)) {
+      throw new AppError("PROMPT_CATEGORY_NOT_FOUND", "目标灵感分类不存在。");
+    }
+    const remaining = ordered.filter((entry) => !selected.has(entry.id));
+    const beforeIndex = input.beforePromptId ? remaining.findIndex((entry) => entry.id === input.beforePromptId) : -1;
+    const afterIndex = input.afterPromptId ? remaining.findIndex((entry) => entry.id === input.afterPromptId) : -1;
+    const insertAt = beforeIndex >= 0 ? beforeIndex : afterIndex >= 0 ? afterIndex + 1 : remaining.length;
+    const updatedAt = new Date().toISOString();
+    remaining.splice(insertAt, 0, ...moving.map((entry) => ({ ...entry, ...(input.targetCategoryId ? { categoryId: input.targetCategoryId } : {}), updatedAt })));
+    const next = withEntries(current, remaining.map((entry, index) => ({ ...entry, orderKey: String(index).padStart(10, "0") })));
+    await persist(next);
+    cache = next;
+    return next;
+  });
 }
 export async function movePromptsToCategory(ids: string[], categoryId?: string): Promise<PromptLibraryFile> { return reorderPrompts({ promptIds: ids, targetCategoryId: categoryId ?? PROMPT_UNCATEGORIZED_ID }); }
 export async function listPromptCategories(): Promise<PromptLibraryFile> { return listPrompts(); }
@@ -532,8 +573,7 @@ export function mergeImportedPromptLibrary(
   }
 
   const contentKeys = new Set(current.entries.map((entry) => entry.content.trim()));
-  const entries = [...current.entries];
-  let lastOrderKey = entries.reduce((last, entry) => last > entry.orderKey ? last : entry.orderKey, "");
+  const entries: PromptEntry[] = [];
   let importedCount = 0;
   let skippedCount = 0;
 
@@ -545,7 +585,6 @@ export function mergeImportedPromptLibrary(
     }
     contentKeys.add(contentKey);
     const categoryId = entry.categoryId ? importedCategoryIds.get(entry.categoryId) : undefined;
-    lastOrderKey = createOrderKey(lastOrderKey, null);
     // readPromptExchangePayload 已完成 schema 归一化，这里只更新导入身份和排序，
     // 避免每条记录再次执行账号解析、变量提取和字段正则。
     entries.push({
@@ -553,7 +592,6 @@ export function mergeImportedPromptLibrary(
       id: randomUUID(),
       categoryId: categoryId ?? PROMPT_UNCATEGORIZED_ID,
       source: "import",
-      orderKey: lastOrderKey,
       createdAt: now,
       updatedAt: now,
     });
@@ -561,7 +599,7 @@ export function mergeImportedPromptLibrary(
   }
 
   return {
-    library: { schemaVersion: PROMPT_SCHEMA_VERSION, updatedAt: now, entries, categories },
+    library: { schemaVersion: PROMPT_SCHEMA_VERSION, updatedAt: now, entries: prependPromptEntries(entries, current.entries), categories },
     importedCount,
     skippedCount,
     categoryAdded,

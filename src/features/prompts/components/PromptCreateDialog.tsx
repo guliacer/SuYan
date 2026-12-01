@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, LoaderCircle, Save, Sparkles, TriangleAlert } from "lucide-react";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/Button";
@@ -17,6 +17,8 @@ import { getPromptCardToneClassNames } from "./PromptCard";
 import { PromptTagEditor } from "./PromptTagEditor";
 import { promptEditorHtmlFromText, RichTextEditor } from "./RichTextEditor";
 import { useLocale } from "@/components/LocaleProvider";
+import { PromptVoiceInputControl } from "./PromptVoiceInputControl";
+import { useVoiceInput } from "../hooks/useVoiceInput";
 
 type Props = {
   categories: PromptCategory[];
@@ -53,7 +55,11 @@ const localResult = (content: string): AiPreparePromptEntryData => {
 };
 
 export function PromptCreateDialog({ categories, tagSuggestions, isBusy, onClose, onCreate, onUpdate }: Props) {
-  const { t } = useLocale();
+  const { t, isEnglish } = useLocale();
+  const voiceInput = useVoiceInput({
+    language: isEnglish ? "en-US" : "zh-CN",
+    onTranscript: (text) => editorInserterRef.current?.(text),
+  });
   const [content, setContent] = useState("");
   const [contentHtml, setContentHtml] = useState("");
   const [analysis, setAnalysis] = useState<AiPreparePromptEntryData>(() => localResult(""));
@@ -66,6 +72,8 @@ export function PromptCreateDialog({ categories, tagSuggestions, isBusy, onClose
   const [tagsText, setTagsText] = useState("");
   const [colorId, setColorId] = useState<PromptPaletteColorId | "">("");
   const [overrides, setOverrides] = useState<Set<string>>(() => new Set());
+  const editorInserterRef = useRef<((text: string) => void) | null>(null);
+  const registerTextInserter = useCallback((insert: ((text: string) => void) | null) => { editorInserterRef.current = insert; }, []);
   const overridesRef = useRef(overrides);
   useEffect(() => { overridesRef.current = overrides; }, [overrides]);
 
@@ -243,10 +251,14 @@ API Key:
         <div><p className="text-xs text-muted">{t("灵感创作")}</p><h2 className="mt-1 text-lg font-semibold" id="prompt-create-title">{t("新建灵感")}</h2></div>
         <DialogCloseButton onClick={onClose} />
       </header>
-      <div className="min-h-0 space-y-4 overflow-y-auto p-5">
+      <div className="min-h-0 space-y-4 overflow-y-auto p-5" onFocusCapture={voiceInput.onFocusCapture} onPointerDownCapture={voiceInput.onPointerDownCapture}>
         <section className="grid gap-1.5" aria-labelledby="prompt-create-content-label">
-          <h3 className="text-sm font-medium" id="prompt-create-content-label">{t("灵感正文")}</h3>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-sm font-medium" id="prompt-create-content-label">{t("灵感正文")}</h3>
+            <PromptVoiceInputControl phase={voiceInput.phase} message={voiceInput.message} shortcut={voiceInput.shortcut} inputLevel={voiceInput.inputLevel} preview={voiceInput.preview} toggleVoice={voiceInput.toggleVoice} />
+          </div>
           <RichTextEditor
+            registerTextInserter={registerTextInserter}
             autoFocus
             value={contentHtml}
             onChange={(html, text) => {

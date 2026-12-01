@@ -1,4 +1,5 @@
-import { ArrowRight, Brush, FolderTree, LayoutPanelTop, Sparkles, type LucideIcon } from "lucide-react";
+import { ArrowRight, AudioLines, Images, Mic, SlidersHorizontal, Sparkles, type LucideIcon } from "lucide-react";
+import { getReleaseHighlights } from "../utils/releaseExperience";
 import { useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
@@ -10,32 +11,12 @@ type ReleaseOnboardingDialogProps = {
   onComplete: () => Promise<boolean>;
 };
 
-const highlights: Array<{ icon: LucideIcon; title: string; description: string }> = [
-  {
-    icon: Brush,
-    title: "创作画布显影",
-    description: "生成前、生成中、生成后保持同一块创作空间，作品批次会完整保留并按最新结果置顶。",
-  },
-  {
-    icon: LayoutPanelTop,
-    title: "主题与柔雾背景",
-    description: "创作页面背景、生成作品区和系统设置统一跟随主题，画布与作品展示更连贯。",
-  },
-  {
-    icon: FolderTree,
-    title: "分类与标签整理",
-    description: "手动填写的分类和标签会持续保存，分类浏览、标签知识库与 AI 整理可以继续衔接。",
-  },
-  {
-    icon: Sparkles,
-    title: "AI 配置更清晰",
-    description: "连接、模型、规则和本地 AI 能力分区管理；错误状态会给出更明确的处理入口。",
-  },
-];
+const highlightIcons: Record<"microphone" | "sliders" | "waveform" | "image", LucideIcon> = { microphone: Mic, sliders: SlidersHorizontal, waveform: AudioLines, image: Images };
 
 export function ReleaseOnboardingDialog({ isUpgrade, version, onComplete }: ReleaseOnboardingDialogProps) {
   const { t } = useLocale();
   const [isSaving, setIsSaving] = useState(false);
+  const highlights = getReleaseHighlights(version);
 
   async function finish() {
     if (isSaving) {
@@ -77,8 +58,10 @@ export function ReleaseOnboardingDialog({ isUpgrade, version, onComplete }: Rele
 
       <div className="min-h-0 overflow-y-auto px-5 py-5">
         <div className="grid gap-3 min-[640px]:grid-cols-2">
-          {highlights.map(({ icon: Icon, title, description }) => (
-            <section className="grid gap-2 rounded-xl border border-border bg-background/70 p-4" key={title}>
+          {highlights.map(({ id, icon, title, description }) => {
+            const Icon = highlightIcons[icon];
+            return (
+            <section className="grid gap-2 rounded-xl border border-border bg-background/70 p-4" key={id}>
               <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
                 <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary-soft text-primary">
                   <Icon size={16} />
@@ -87,7 +70,8 @@ export function ReleaseOnboardingDialog({ isUpgrade, version, onComplete }: Rele
               </div>
               <p className="text-sm leading-6 text-muted">{t(description)}</p>
             </section>
-          ))}
+            );
+          })}
         </div>
 
         {isUpgrade ? (

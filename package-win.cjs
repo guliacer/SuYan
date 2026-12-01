@@ -48,6 +48,14 @@ const localBundledComponentIds = [
   "nsfw-runtime",
   "upscale-cugan",
   "upscale-realesrgan",
+  // 两个语音模型都随包安装，开箱即「已安装」，用户自己选用哪一个。
+  "asr-zipformer-14m-int8",
+  "asr-zipformer-ctc-zh-int8-2025",
+];
+// 语音模型的组件坐标，须与 electron/main/modules/asr/asrModelCatalog.ts 一致。
+const BUNDLED_ASR_COMPONENTS = [
+  { id: "asr-zipformer-14m-int8", version: "1.0.0", platform: "win32-x64" },
+  { id: "asr-zipformer-ctc-zh-int8-2025", version: "1.0.0", platform: "win32-x64" },
 ];
 const localBundledComponentSource = (componentId) => path.join(
   projectRoot,
@@ -239,6 +247,43 @@ function prepareGuliIdentityConfigStage(options = {}) {
 
 function normalizePackageScopes(value) {
   return [...new Set(String(value).split(/\s+/u).map((scope) => scope.trim()).filter(Boolean))].join(" ");
+}
+
+/**
+ * 把语音模型播进便携 data/components，让语音输入开箱可用。
+ * 与 ffmpeg / upscale 的区别是它没有 exe，不能走组件安装器自检，
+ * 所以这里直接按签名离线包的内容解压落位，并写 current.json 标记为已安装。
+ */
+async function ensureBundledAsrComponentsInstalled() {
+  for (const { id, version, platform } of BUNDLED_ASR_COMPONENTS) {
+    const target = localBundledComponentSource(id);
+    if (fs.existsSync(path.join(target, "current.json"))) {
+      continue;
+    }
+    const packageDir = path.join(projectRoot, "release-components", id);
+    const zipName = fs.existsSync(packageDir)
+      ? fs.readdirSync(packageDir).find((name) => name.toLowerCase().endsWith(".zip"))
+      : undefined;
+    if (!zipName) {
+      console.log(`ASR component skipped: no signed package under release-components/${id}.`);
+      continue;
+    }
+    const JSZip = require("jszip");
+    const archive = await JSZip.loadAsync(fs.readFileSync(path.join(packageDir, zipName)));
+    const destDir = path.join(target, version, platform);
+    fs.mkdirSync(destDir, { recursive: true });
+    for (const [name, entry] of Object.entries(archive.files)) {
+      if (entry.dir) continue;
+      fs.mkdirSync(path.dirname(path.join(destDir, name)), { recursive: true });
+      fs.writeFileSync(path.join(destDir, name), await entry.async("nodebuffer"));
+    }
+    fs.writeFileSync(
+      path.join(target, "current.json"),
+      `${JSON.stringify({ version, platform, installedAt: new Date().toISOString() }, null, 2)}\n`,
+      "utf8",
+    );
+    console.log(`Seeded ASR model component: ${id}@${version} (${zipName}).`);
+  }
 }
 
 function prepareDevelopmentInstalledComponents() {
@@ -704,6 +749,7 @@ function createVendorPackage() {
     `${JSON.stringify({ private: true, dependencies: {
         jszip: sourcePackage.dependencies.jszip,
         sharp: sourcePackage.dependencies.sharp,
+        "uiohook-napi": sourcePackage.dependencies["uiohook-napi"],
       } }, null, 2)}\n`,
     "utf8",
   );
@@ -1322,11 +1368,16 @@ function restartPackagedApplication(releaseDir) {
 
   try {
     const { spawn } = require("node:child_process");
+    const environment = { ...process.env, PORTABLE_EXECUTABLE_DIR: path.dirname(executablePath) };
+    delete environment.VITE_DEV_SERVER_URL;
+    delete environment.ELECTRON_RUN_AS_NODE;
     const child = spawn(executablePath, [], {
       cwd: path.dirname(executablePath),
       detached: true,
       stdio: "ignore",
-      windowsHide: true,
+      // This child is the user-facing GUI, not a background build helper.
+      windowsHide: false,
+      env: environment,
     });
     child.unref();
     console.log(`Restarted packaged application: ${path.relative(projectRoot, executablePath)}.`);
@@ -1650,7 +1701,7 @@ function assertVendorRuntimeDependencies() {
   }
 
   const vendorRequire = createRequire(path.join(vendorDir, "package.cjs"));
-  for (const packageName of ["jszip", "sharp"]) {
+  for (const packageName of ["jszip", "sharp", "uiohook-napi"]) {
     try {
       vendorRequire.resolve(packageName);
     } catch (error) {
@@ -1722,6 +1773,16 @@ async function main() {
 
   copyDirectory(path.join(projectRoot, "dist"), path.join(stageDir, "dist"));
   copyDirectory(path.join(projectRoot, "dist-electron"), path.join(stageDir, "dist-electron"));
+  const asrRuntimeSource = path.join(projectRoot, "native", "asr-runtime");
+  const asrRuntimeAvailable = fs.existsSync(asrRuntimeSource);
+  if (asrRuntimeAvailable) {
+    copyDirectory(asrRuntimeSource, path.join(stageDir, "asr-runtime"), {
+      filter: (candidate) => !candidate.endsWith(".tgz"),
+    });
+  }
+  if (!isPublishRelease) {
+    await ensureBundledAsrComponentsInstalled();
+  }
   let bundledLocalComponents = prepareDevelopmentInstalledComponents();
   const bundledGuliIdentityConfig = prepareGuliIdentityConfigStage();
   prepareStartupAssetsStage();
@@ -1752,6 +1813,7 @@ async function main() {
   createVendorPackage();
   copyPackage("jszip");
   copyPackage("sharp");
+  copyPackage("uiohook-napi");
   assertVendorRuntimeDependencies();
   await createAppIcon();
   await prepareInstallerThemeStage();
@@ -1798,6 +1860,14 @@ async function main() {
           from: "startup-assets",
           to: "startup-assets",
         },
+        ...(asrRuntimeAvailable
+          ? [
+              {
+                from: "asr-runtime",
+                to: "asr-runtime",
+              },
+            ]
+          : []),
         ...(bundledGuliIdentityConfig
           ? [
               {

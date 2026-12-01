@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonH
 import { createPortal } from "react-dom";
 
 type IconTooltipButtonVariant = "subtle" | "panel" | "primary" | "progress" | "danger" | "ghost";
+/** 分类浅色调色板：用于把一组按钮按功能染成不同浅色，便于一眼区分。 */
+type IconTooltipButtonTone = "sage" | "mist" | "lavender" | "clay" | "rose" | "sand" | "fog";
 type IconTooltipButtonSize = "sm" | "md" | "lg";
 type TooltipPlacement = "above" | "below" | "left" | "right";
 type TooltipAlign = "start" | "center" | "end";
@@ -13,9 +15,13 @@ type IconTooltipButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "ari
   label: string;
   pressed?: boolean;
   size?: IconTooltipButtonSize;
+  /** 分类浅色：同一功能组用同一种浅色，区别于其它组。active 时仍走 primary 实色。 */
+  tone?: IconTooltipButtonTone;
   tooltipAlign?: TooltipAlign;
   tooltipPlacement?: TooltipPlacement;
   tooltipFlip?: boolean;
+  /** 菜单打开时临时屏蔽 tooltip，避免气泡与弹出面板互相遮挡。 */
+  tooltipDisabled?: boolean;
   variant?: IconTooltipButtonVariant;
 };
 
@@ -35,6 +41,17 @@ const activeVariants: Record<IconTooltipButtonVariant, string> = {
   progress: "border-progress bg-progress text-primary-foreground hover:bg-progress/90",
   danger: "border-danger bg-danger-soft text-danger hover:bg-danger-soft hover:text-danger",
   ghost: "border-primary bg-primary text-primary-foreground hover:bg-primary-strong",
+};
+
+/** 每种分类浅色：低不透明度的边框 + 背景，避免工具栏过于抢眼；前景色保持可读。 */
+const tones: Record<IconTooltipButtonTone, string> = {
+  sage: "border-capsule-sage-border/55 bg-capsule-sage/55 text-capsule-sage-foreground/90",
+  mist: "border-capsule-mist-border/55 bg-capsule-mist/55 text-capsule-mist-foreground/90",
+  lavender: "border-capsule-lavender-border/55 bg-capsule-lavender/55 text-capsule-lavender-foreground/90",
+  clay: "border-capsule-clay-border/55 bg-capsule-clay/55 text-capsule-clay-foreground/90",
+  rose: "border-capsule-rose-border/55 bg-capsule-rose/55 text-capsule-rose-foreground/90",
+  sand: "border-capsule-sand-border/55 bg-capsule-sand/55 text-capsule-sand-foreground/90",
+  fog: "border-capsule-fog-border/55 bg-capsule-fog/55 text-capsule-fog-foreground/90",
 };
 
 const sizes: Record<IconTooltipButtonSize, string> = {
@@ -118,10 +135,12 @@ export function IconTooltipButton({
   label,
   pressed,
   size = "md",
+  tone,
   title: _title,
   tooltipAlign = "center",
   tooltipFlip = true,
   tooltipPlacement = "below",
+  tooltipDisabled = false,
   type = "button",
   variant = "panel",
   ...props
@@ -129,6 +148,7 @@ export function IconTooltipButton({
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [style, setStyle] = useState<TooltipStyle | null>(null);
+  const isTooltipVisible = isOpen && !tooltipDisabled;
 
   const updateStyle = useCallback(() => {
     const button = buttonRef.current;
@@ -140,14 +160,14 @@ export function IconTooltipButton({
   }, [tooltipAlign, tooltipFlip, tooltipPlacement]);
 
   useLayoutEffect(() => {
-    if (!isOpen) {
+    if (!isTooltipVisible) {
       return;
     }
     updateStyle();
-  }, [isOpen, updateStyle]);
+  }, [isTooltipVisible, updateStyle]);
 
   useEffect(() => {
-    if (!isOpen) {
+    if (!isTooltipVisible) {
       return;
     }
     const handleScroll = () => updateStyle();
@@ -157,7 +177,7 @@ export function IconTooltipButton({
       window.removeEventListener("scroll", handleScroll, true);
       window.removeEventListener("resize", handleScroll);
     };
-  }, [isOpen, updateStyle]);
+  }, [isTooltipVisible, updateStyle]);
 
   return (
     <button
@@ -166,7 +186,7 @@ export function IconTooltipButton({
       aria-pressed={pressed}
       className={`icon-tooltip-button inline-flex shrink-0 items-center justify-center rounded-xl border text-sm font-medium outline-none shadow-elevated transition-colors focus-visible:ring-2 focus-visible:ring-primary/35 disabled:cursor-not-allowed disabled:opacity-40 ${
         sizes[size]
-      } ${active ? activeVariants[variant] : variants[variant]} ${className}`}
+      } ${active ? activeVariants[variant] : tone ? tones[tone] : variants[variant]} ${className}`}
       disabled={disabled}
       type={type}
       onBlur={() => setIsOpen(false)}
@@ -178,7 +198,7 @@ export function IconTooltipButton({
       <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
         {icon}
       </span>
-      {isOpen && style
+      {isTooltipVisible && style
         ? createPortal(
             <span
               role="tooltip"

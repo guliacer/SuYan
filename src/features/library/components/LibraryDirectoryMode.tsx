@@ -161,11 +161,25 @@ export function LibraryDirectoryMode(props: LibraryDirectoryModeProps) {
   useEffect(() => { setVisibleLimit(PAGE_SIZE); const valid = new Set(orderedIds); setSelectedItems(current => { const next = new Set([...current].filter(id => valid.has(id))); return next.size === current.size ? current : next; }); setFocusedId(current => current && valid.has(current) ? current : null); setDetailItemId(current => current && valid.has(current) ? current : null); setFocusedViewer(current => current && valid.has(current.itemId) ? current : null); }, [orderedIds]);
   useEffect(() => { if (!focusedViewer) return; if (!directoryItems.some(item => item.id === focusedViewer.itemId)) { setFocusedViewer(null); setIsFocusedViewerImmersive(false); } }, [directoryItems, focusedViewer]);
   useEffect(() => { if (!feedback) return; const timer = window.setTimeout(() => setFeedback(null), 5000); return () => window.clearTimeout(timer); }, [feedback]);
+  const isFocusedViewerOpen = focusedViewer !== null;
   useEffect(() => {
-    const node = galleryRef.current; if (!node) return;
-    const measure = () => setGalleryWidth(node.getBoundingClientRect().width);
-    measure(); const observer = new ResizeObserver(measure); observer.observe(node); return () => observer.disconnect();
-  }, [settings.showDetails, detailItemId]);
+    // focusedViewer 关闭后网格容器会重新挂载，必须重新测量宽度，否则列数沿用旧值变成单列大图。
+    const measure = () => {
+      const node = galleryRef.current;
+      if (node) setGalleryWidth(node.getBoundingClientRect().width);
+    };
+    measure();
+    const frame = window.requestAnimationFrame(measure);
+    let observer: ResizeObserver | null = null;
+    const startObserver = () => {
+      const node = galleryRef.current;
+      if (!node) return;
+      observer = new ResizeObserver(measure);
+      observer.observe(node);
+    };
+    startObserver();
+    return () => { window.cancelAnimationFrame(frame); observer?.disconnect(); };
+  }, [settings.showDetails, detailItemId, isFocusedViewerOpen]);
   const toggleExpanded = useCallback((id: string) => {
     setExpandedIds(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); void commit({ expandedNodeIds: [...next] }); return next; });
   }, [commit]);

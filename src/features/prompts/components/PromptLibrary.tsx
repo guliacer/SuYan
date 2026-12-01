@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/Button";
 import { useLocale } from "@/components/LocaleProvider";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { TextField } from "@/components/ui/TextField";
-import type { PromptCategory, PromptCreateInput, PromptEntry, PromptInput, PromptUpdate } from "../types";
+import type { PromptCategory, PromptClipboardCreateInput, PromptCreateInput, PromptEntry, PromptInput, PromptUpdate } from "../types";
 import { usePromptStore } from "../store/promptStore";
 import { collectPromptTagCounts, filterPromptsByTag, searchPrompts, sortPrompts } from "../utils/promptSearch";
 import { invertVisibleSelection } from "../utils/promptSelection";
@@ -23,10 +23,12 @@ import { TagManagerDialog } from "./TagManagerDialog";
 import { compareOrderKey } from "../utils/promptOrder";
 import { distributePromptMasonryItems } from "../utils/promptMasonry";
 import { clampPromptCardHeight, clampPromptCardWidth, PROMPT_CARD_DEFAULT_HEIGHT, PROMPT_CARD_DEFAULT_WIDTH } from "../utils/promptCardSizing";
+import { normalizePromptLibraryFilters, type PromptLibraryFilters, type PromptLibraryWorkspaceFilter } from "../utils/promptLibraryPrefs";
+import { useRevealCreatedItem } from "../hooks/useRevealCreatedItem";
 import { useTodoStore } from "../todos/todoStore";
 import { TodoManagerDialog } from "../todos/components/TodoManagerDialog";
 
-type WorkspaceFilter = "all" | "favorite" | "recent" | "frequent";
+type WorkspaceFilter = PromptLibraryWorkspaceFilter;
 type SortMode = "manual" | "recent" | "created" | "updated" | "usage" | "name";
 
 export function PromptLibrary() {
@@ -34,11 +36,9 @@ export function PromptLibrary() {
   const store = usePromptStore();
   const todo = useTodoStore();
   const [query, setQuery] = useState("");
-  const [workspaceFilter, setWorkspaceFilter] = useState<WorkspaceFilter>("all");
-  const [categoryFilter, setCategoryFilter] = useState("all");
-  const [tagFilter, setTagFilter] = useState("");
+  const { workspaceFilter, categoryFilter, tagFilter } = normalizePromptLibraryFilters(store.viewSettings.libraryFilters);
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [sortMode, setSortMode] = useState<SortMode>("updated");
+  const [sortMode, setSortMode] = useState<SortMode>("created");
   const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
   const [tagMenuOpen, setTagMenuOpen] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -51,12 +51,21 @@ export function PromptLibrary() {
   const [todoManagerOpen, setTodoManagerOpen] = useState(false);
   const [todoPrompt, setTodoPrompt] = useState<PromptEntry | null>(null);
   const [exchangeMessage, setExchangeMessage] = useState<string | null>(null);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  const [createdPromptId, setCreatedPromptId] = useState<string | null>(null);
   const categoryMenuRef = useRef<HTMLDivElement | null>(null);
   const tagMenuRef = useRef<HTMLDivElement | null>(null);
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }), useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }));
 
   useEffect(() => { void store.load(); void store.loadViewSettings(); void todo.load(); }, [store.load, store.loadViewSettings, todo.load]);
   useEffect(() => { setView(store.viewSettings.viewMode); setSortMode(mapPersistedSort(store.viewSettings.sortMode)); }, [store.viewSettings]);
+
+  // 兜底：分类在两次打开之间被删除时退回「全部」，避免一进门就是空列表。
+  useEffect(() => {
+    if (!store.hasLoaded || store.isLoading || categoryFilter === "all") return;
+    if (store.categories.some((category) => category.id === categoryFilter)) return;
+    setCategoryFilter("all");
+  }, [categoryFilter, store.categories, store.hasLoaded, store.isLoading]);
   useEffect(() => {
     if (!categoryMenuOpen && !tagMenuOpen) return;
     function handlePointerDown(event: PointerEvent) {
@@ -82,6 +91,13 @@ export function PromptLibrary() {
   const counts = useMemo(() => new Map(store.categories.map((category) => [category.id, store.entries.filter((prompt) => prompt.categoryId === category.id).length])), [store.categories, store.entries]);
   const tagCounts = useMemo(() => collectPromptTagCounts(store.entries), [store.entries]);
   const tags = useMemo(() => [...tagCounts.keys()].sort((a, b) => a.localeCompare(b, "zh-CN")), [tagCounts]);
+
+  // 兜底：标签被改名或删除后，残留的标签筛选会筛出空列表，直接退回「全部标签」。
+  useEffect(() => {
+    if (!store.hasLoaded || store.isLoading || !tagFilter) return;
+    if (tags.includes(tagFilter)) return;
+    setTagFilter("");
+  }, [tagFilter, tags, store.hasLoaded, store.isLoading]);
   const visiblePrompts = useMemo(() => {
     let prompts = searchPrompts(store.entries, query, store.categories);
     if (workspaceFilter === "favorite") prompts = prompts.filter((prompt) => prompt.favorite);
@@ -93,6 +109,7 @@ export function PromptLibrary() {
     return sortPrompts(prompts, workspaceFilter === "recent" ? "recent" : workspaceFilter === "frequent" ? "usage" : sortMode);
   }, [categoryFilter, query, sortMode, store.categories, store.entries, tagFilter, workspaceFilter]);
   const visibleIds = useMemo(() => visiblePrompts.map((prompt) => prompt.id), [visiblePrompts]);
+  useRevealCreatedItem(resultsRef, createdPromptId, visibleIds, view);
   const detail = detailId ? store.entries.find((prompt) => prompt.id === detailId) ?? null : null;
 
   useEffect(() => {
@@ -131,6 +148,14 @@ export function PromptLibrary() {
     else usePromptStore.setState({ error: t("剪贴板中没有可用内容。") });
   }
 
+  function updateFilters(patch: Partial<PromptLibraryFilters>) {
+    const current = normalizePromptLibraryFilters(usePromptStore.getState().viewSettings.libraryFilters);
+    void store.saveViewSettings({ libraryFilters: { ...current, ...patch } });
+  }
+  function setWorkspaceFilter(workspaceFilter: WorkspaceFilter) { updateFilters({ workspaceFilter }); }
+  function setCategoryFilter(categoryFilter: string) { updateFilters({ categoryFilter }); }
+  function setTagFilter(tagFilter: string) { updateFilters({ tagFilter }); }
+
   function changeView(next: "grid" | "list") { setView(next); void store.saveViewSettings({ viewMode: next }); }
   function openTodoManager(prompt?: PromptEntry) { setTodoPrompt(prompt ?? null); setTodoManagerOpen(true); }
   function toggleGithubReadme(entry: PromptEntry, collapsed: boolean) {
@@ -138,6 +163,39 @@ export function PromptLibrary() {
     return store.updatePrompt({ id: entry.id, github: { ...entry.github, readmeCollapsed: collapsed } });
   }
   function changeSort(next: SortMode) { setSortMode(next); void store.saveViewSettings({ sortMode: mapUiSort(next) }); }
+
+  function revealNewPrompt(id: string) {
+    setQuery("");
+    setSortMode("created");
+    setCreatedPromptId(id);
+    void store.saveViewSettings({
+      sortMode: "created",
+      libraryFilters: { workspaceFilter: "all", categoryFilter: "all", tagFilter: "" },
+    });
+  }
+
+  async function createPromptAndReveal(input: PromptCreateInput) {
+    const entry = await store.createPromptEntry(input);
+    if (entry) revealNewPrompt(entry.id);
+    return entry;
+  }
+
+  async function pastePromptsAndReveal(inputs: PromptClipboardCreateInput[]) {
+    const previousIds = new Set(store.entries.map((entry) => entry.id));
+    const saved = await store.createPrompts(inputs);
+    const created = saved ? usePromptStore.getState().entries.find((entry) => !previousIds.has(entry.id)) : undefined;
+    if (created) revealNewPrompt(created.id);
+    return saved;
+  }
+
+  async function duplicatePromptAndReveal(id: string) {
+    const saved = await store.duplicatePrompt(id);
+    if (saved) {
+      const created = usePromptStore.getState().entries[0];
+      if (created) revealNewPrompt(created.id);
+    }
+    return saved;
+  }
 
   function handleDragEnd(event: DragEndEvent) {
     const activeId = String(event.active.id); const overId = event.over ? String(event.over.id) : "";
@@ -196,7 +254,7 @@ export function PromptLibrary() {
         <header className="shrink-0 border-b border-border bg-panel px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div><p className="text-xs text-muted">{t("灵感创作")}</p><h1 className="text-lg font-semibold">{getFilterTitle(workspaceFilter, categoryFilter, tagFilter, categoryMap, t)}</h1></div>
-            <div data-feature-guide="prompt-ideas-actions" className="flex flex-wrap gap-2"><Button icon={<Download size={16} />} onClick={() => void store.exportLibrary().then((result) => { if (result && !result.canceled) setExchangeMessage(t("已导出 {count} 条灵感。", { count: result.exportedCount })); })}>{t("导出灵感")}</Button><Button icon={<Upload size={16} />} onClick={() => void store.importLibrary().then((result) => { if (result && !result.canceled) setExchangeMessage(t("已导入 {importedCount} 条灵感，跳过 {skippedCount} 条重复内容。", { importedCount: result.importedCount, skippedCount: result.skippedCount })); })}>{t("导入灵感")}</Button><Button icon={<ClipboardPaste size={16} />} onClick={() => void openClipboard()}>{t("粘贴灵感")}</Button><Button icon={<Plus size={16} />} variant="primary" onClick={() => setEditorEntry(null)}>{t("新建灵感")}</Button></div>
+            <div data-feature-guide="prompt-ideas-actions" className="flex flex-wrap gap-2"><Button icon={<Download size={16} />} onClick={() => void store.exportLibrary().then((result) => { if (result && !result.canceled) setExchangeMessage(t("已导出 {count} 条灵感。", { count: result.exportedCount })); })}>{t("导出灵感")}</Button><Button icon={<Upload size={16} />} onClick={() => void store.importLibrary().then((result) => { if (result && !result.canceled) { setExchangeMessage(t("已导入 {importedCount} 条灵感，跳过 {skippedCount} 条重复内容。", { importedCount: result.importedCount, skippedCount: result.skippedCount })); const created = result.importedCount > 0 ? usePromptStore.getState().entries[0] : undefined; if (created) revealNewPrompt(created.id); } })}>{t("导入灵感")}</Button><Button icon={<ClipboardPaste size={16} />} onClick={() => void openClipboard()}>{t("粘贴灵感")}</Button><Button icon={<Plus size={16} />} variant="primary" onClick={() => setEditorEntry(null)}>{t("新建灵感")}</Button></div>
           </div>
           <div data-feature-guide="prompt-ideas-search" className="mt-3 flex flex-wrap items-center gap-2">
             <div className="relative min-w-[220px] flex-1">
@@ -253,7 +311,7 @@ export function PromptLibrary() {
 
         {store.error ? <div className="flex items-center justify-between border-b border-danger/40 bg-danger-soft px-4 py-2 text-sm text-danger"><span>{t(store.error)}</span><button type="button" onClick={store.clearError}>{t("关闭")}</button></div> : null}
         {exchangeMessage ? <div className="flex items-center justify-between border-b border-primary/30 bg-primary-soft px-4 py-2 text-sm text-foreground"><span>{exchangeMessage}</span><button aria-label={t("关闭提示")} type="button" onClick={() => setExchangeMessage(null)}>{t("关闭")}</button></div> : null}
-        <div data-feature-guide="prompt-ideas-results" className="min-h-0 flex-1 overflow-y-auto p-4">
+        <div ref={resultsRef} data-feature-guide="prompt-ideas-results" className="min-h-0 flex-1 overflow-y-auto p-4">
           {store.isLoading ? <Empty text={t("正在读取灵感创作…")} /> : visiblePrompts.length === 0 ? <Empty text={store.entries.length ? t("没有符合条件的灵感。") : t("还没有灵感。")} /> : view === "grid" ? (
             <SortableContext items={visibleIds} strategy={rectSortingStrategy}>
               <PromptMasonryGrid
@@ -286,10 +344,10 @@ export function PromptLibrary() {
         </div>
       </div>
 
-      {detail ? <PromptDetailDialog categories={store.categories} entry={detail} isBusy={store.isSaving} tagSuggestions={tags} hasPrevious={visibleIds.indexOf(detail.id) > 0} hasNext={visibleIds.indexOf(detail.id) >= 0 && visibleIds.indexOf(detail.id) < visibleIds.length - 1} onClose={() => setDetailId(null)} onCopy={(values) => void store.copyPrompt({ id: detail.id, values })} onDelete={() => setDeleteIds([detail.id])} onDuplicate={() => void store.duplicatePrompt(detail.id)} onEdit={() => { setDetailId(null); setEditorEntry(detail); }} onMove={(categoryId) => void store.moveToCategory([detail.id], categoryId || undefined)} onPrevious={() => setDetailId(visibleIds[visibleIds.indexOf(detail.id) - 1] ?? detail.id)} onNext={() => setDetailId(visibleIds[visibleIds.indexOf(detail.id) + 1] ?? detail.id)} onToggleFavorite={() => void store.setFavorite(detail.id, !detail.favorite)} onToggleMasked={() => void store.updatePrompt({ id: detail.id, masked: !detail.masked })} onUpdateTags={(tagIds) => store.updatePrompt({ id: detail.id, tagIds })} onGithubReadmeCollapsed={(collapsed) => toggleGithubReadme(detail, collapsed)} onGithubProjectRefresh={(project) => store.updatePrompt({ id: detail.id, github: project })} /> : null}
+      {detail ? <PromptDetailDialog categories={store.categories} entry={detail} isBusy={store.isSaving} tagSuggestions={tags} hasPrevious={visibleIds.indexOf(detail.id) > 0} hasNext={visibleIds.indexOf(detail.id) >= 0 && visibleIds.indexOf(detail.id) < visibleIds.length - 1} onClose={() => setDetailId(null)} onCopy={(values) => void store.copyPrompt({ id: detail.id, values })} onDelete={() => setDeleteIds([detail.id])} onDuplicate={() => void duplicatePromptAndReveal(detail.id)} onEdit={() => { setDetailId(null); setEditorEntry(detail); }} onMove={(categoryId) => void store.moveToCategory([detail.id], categoryId || undefined)} onPrevious={() => setDetailId(visibleIds[visibleIds.indexOf(detail.id) - 1] ?? detail.id)} onNext={() => setDetailId(visibleIds[visibleIds.indexOf(detail.id) + 1] ?? detail.id)} onToggleFavorite={() => void store.setFavorite(detail.id, !detail.favorite)} onToggleMasked={() => void store.updatePrompt({ id: detail.id, masked: !detail.masked })} onUpdateTags={(tagIds) => store.updatePrompt({ id: detail.id, tagIds })} onGithubReadmeCollapsed={(collapsed) => toggleGithubReadme(detail, collapsed)} onGithubProjectRefresh={(project) => store.updatePrompt({ id: detail.id, github: project })} /> : null}
 
-      {editorEntry !== undefined ? editorEntry ? <PromptEditor categories={store.categories} entry={editorEntry} isBusy={store.isSaving} tagSuggestions={tags} onClose={() => setEditorEntry(undefined)} onSave={saveEditor} /> : <PromptCreateDialog categories={store.categories} isBusy={store.isSaving} tagSuggestions={tags} onClose={() => setEditorEntry(undefined)} onCreate={(input: PromptCreateInput) => store.createPromptEntry(input)} onUpdate={(input) => store.updatePrompt(input as PromptUpdate)} /> : null}
-      {pasteText !== null ? <PasteImportDialog initialText={pasteText} isBusy={store.isSaving} onClose={() => setPasteText(null)} onCreate={store.createPrompts} /> : null}
+      {editorEntry !== undefined ? editorEntry ? <PromptEditor categories={store.categories} entry={editorEntry} isBusy={store.isSaving} tagSuggestions={tags} onClose={() => setEditorEntry(undefined)} onSave={saveEditor} /> : <PromptCreateDialog categories={store.categories} isBusy={store.isSaving} tagSuggestions={tags} onClose={() => setEditorEntry(undefined)} onCreate={createPromptAndReveal} onUpdate={(input) => store.updatePrompt(input as PromptUpdate)} /> : null}
+      {pasteText !== null ? <PasteImportDialog initialText={pasteText} isBusy={store.isSaving} onClose={() => setPasteText(null)} onCreate={pastePromptsAndReveal} /> : null}
       {categoryManagerOpen ? <CategoryManagerDialog categories={store.categories} counts={counts} isBusy={store.isSaving} onClose={() => setCategoryManagerOpen(false)} onCreate={(name, icon) => store.createCategory({ name, icon })} onDelete={store.deleteCategory} onReorder={store.reorderCategories} onUpdate={(id, name, icon) => store.updateCategory({ id, name, icon })} /> : null}
       {tagManagerOpen ? <TagManagerDialog counts={tagCounts} isBusy={store.isSaving} tags={tags} onClose={() => setTagManagerOpen(false)} onDelete={deleteTag} onRename={renameTag} /> : null}
       {todoManagerOpen ? <TodoManagerDialog tasks={todo.tasks} projects={todo.projects} promptEntries={store.entries} initialPrompt={todoPrompt} isBusy={todo.isSaving} onClose={() => { setTodoManagerOpen(false); setTodoPrompt(null); }} onCreateTask={todo.createTask} onUpdateTask={todo.updateTask} onDeleteTask={todo.deleteTask} onArchiveTask={(id) => todo.updateTask(id, { archived: true })} onCompleteTask={todo.completeTask} onBatchUpdateTasks={todo.batchUpdateTasks} onBatchDeleteTasks={todo.batchDeleteTasks} onCreateProject={todo.createProject} onUpdateProject={todo.updateProject} onDeleteProject={todo.deleteProject} /> : null}
@@ -391,16 +449,15 @@ function PromptMasonryGrid({
   return (
     <div
       ref={containerRef}
-      className="grid min-w-0 items-start justify-between gap-3"
+      className="grid min-w-0 items-start justify-items-center gap-3"
       style={{
-        gridTemplateColumns: columns.map((column) => `${column.width}px`).join(" "),
+        gridTemplateColumns: `repeat(${Math.max(1, columns.length)}, minmax(0, 1fr))`,
       }}
     >
       {columns.map((column, columnIndex) => (
         <div
-          className="grid min-w-0 content-start gap-3"
+          className="grid w-full min-w-0 content-start justify-items-center gap-3"
           key={`prompt-masonry-column-${columnIndex}`}
-          style={{ width: `${column.width}px` }}
         >
           {column.items.map((entry) => (
             <DraggablePromptCard

@@ -47,19 +47,13 @@ export function getAccountApiBaseUrl(): string {
 export async function registerAccount(
   input: EmailRegisterInput,
 ): Promise<AccountSession | AccountRegistrationResult> {
-  const target = requireAccountApiTarget();
-  const apiPath =
-    target.kind === "identity" ? "/v1/account/register" : "/auth/register";
-  const response = await requestJsonWithStatus<unknown>(target.baseUrl, apiPath, {
+  // Identity registration is handled only by its browser flow; never submit a local password-only form.
+  const baseUrl = requireLegacyApiBaseUrl();
+  const response = await requestJsonWithStatus<unknown>(baseUrl, "/auth/register", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    // confirmPassword 只用于客户端校验，不能发送到身份服务的严格 schema。
     body: JSON.stringify({ email: input.email, password: input.password }),
   });
-
-  if (target.kind === "identity") {
-    return parseIdentityRegistration(response.payload, input.email, response.status);
-  }
   return parseLegacyRegistration(response.payload, input.email);
 }
 
@@ -239,45 +233,6 @@ function getConfiguredIdentityBaseUrl(): string {
   } catch {
     return "";
   }
-}
-
-function parseIdentityRegistration(
-  input: unknown,
-  email: string,
-  status: number,
-): AccountRegistrationResult {
-  if (status !== 202) {
-    throw new AccountError(
-      ACCOUNT_ERROR_CODES.NETWORK_ERROR,
-      "账号服务未确认验证邮件请求已受理。",
-    );
-  }
-  if (!input || typeof input !== "object" || Array.isArray(input)) {
-    throw new AccountError(
-      ACCOUNT_ERROR_CODES.NETWORK_ERROR,
-      "账号服务返回了无法解析的数据。",
-    );
-  }
-  const record = input as Record<string, unknown>;
-  const data = record.data;
-  if (
-    record.ok !== true ||
-    !data ||
-    typeof data !== "object" ||
-    Array.isArray(data) ||
-    typeof (data as Record<string, unknown>).message !== "string"
-  ) {
-    throw new AccountError(
-      ACCOUNT_ERROR_CODES.NETWORK_ERROR,
-      "账号服务返回的注册结果不完整。",
-    );
-  }
-  return {
-    verificationRequired: true,
-    email,
-    message: (data as Record<string, unknown>).message as string,
-    deliveryStatus: "accepted",
-  };
 }
 
 function parseLegacyRegistration(

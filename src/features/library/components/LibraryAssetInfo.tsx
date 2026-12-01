@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronDown, Copy, Download, Eye, FolderOpen, Heart, Info, Layers, PanelRightOpen, Pencil, Star, X } from "lucide-react";
+import { ChevronDown, Copy, Download, Eye, FolderOpen, Heart, Info, Layers, Pencil, Star, X } from "lucide-react";
+import { SidebarPanelIcon } from "@/components/ui/SidebarPanelIcon";
 import { useLocale } from "@/components/LocaleProvider";
 import type { LibraryItem, LibraryRoot } from "../types/library";
 import { getDirectoryItemFileName } from "../utils/libraryDirectory";
@@ -9,7 +10,7 @@ import { toPromptCardData, type PromptCardData } from "../utils/promptFilters";
 import { NsfwImage } from "./NsfwImage";
 import { LibraryColorPalette } from "./LibraryColorPalette";
 import { loadImagePalette } from "./LibraryAssetPaletteStrip";
-export type LibraryAssetInfoProps = { item: LibraryItem; root?: LibraryRoot; directoryName?: string; directoryColor?: string; compact?: boolean; showCopyPath?: boolean; materialCount?: number; workspaceTools?: ReactNode; blur: boolean; favorite: boolean; onClose?: () => void; onExpandPrompt?: () => void; onSave: (itemId: string, patch: Partial<LibraryItem>) => Promise<boolean>; onPreview: (card: PromptCardData) => void; onCopyImage: (file: string) => void; onCopyText: (text: string, label: string) => void; onFavorite: (id: string) => void; onLocate: (item: LibraryItem) => void; onExport: (file: string) => void; onFilterTag?: (tag: string) => void };
+export type LibraryAssetInfoProps = { item: LibraryItem; root?: LibraryRoot; directoryName?: string; directoryColor?: string; compact?: boolean; hideHeader?: boolean; showCopyPath?: boolean; showQuickActions?: boolean; materialCount?: number; workspaceTools?: ReactNode; blur: boolean; favorite: boolean; onClose?: () => void; onExpandPrompt?: () => void; onSave: (itemId: string, patch: Partial<LibraryItem>) => Promise<boolean>; onPreview: (card: PromptCardData) => void; onCopyImage: (file: string) => void; onCopyText: (text: string, label: string) => void; onFavorite: (id: string) => void; onLocate: (item: LibraryItem) => void; onExport: (file: string) => void; onFilterTag?: (tag: string) => void };
 const mediaSizeCache = new Map<string, number>();
 const mediaInfoCache = new Map<string, { dimensions: string; palette: string[] }>();
 const cacheKeyFor = (item: LibraryItem) => item.imageFileName + ":" + (item.mediaStorage && item.mediaStorage !== "managed" ? item.mediaStorage.mtimeMs ?? item.updatedAt : item.importSource?.mtimeMs ?? item.updatedAt);
@@ -61,18 +62,28 @@ export const LibraryAssetInfo = memo(function LibraryAssetInfo(p: LibraryAssetIn
     }).catch(() => { /* Palette extraction is optional and must never block viewing. */ });
   };
   const field = "w-full min-w-0 resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-xs leading-5 text-foreground outline-none transition-colors focus:border-primary";
+  /** 缩略图块：插在色块条与色号行之间，色号行因此落在缩略图下方。 */
+  const thumbnailBlock = <div className="mt-2 shrink-0 overflow-hidden rounded-lg border border-border bg-background" onLoadCapture={event => { if (event.target instanceof HTMLImageElement && event.target.naturalWidth) captureImageInfo(event.target); }}>
+      <NsfwImage alt={item.title || fileName} blurNsfwImages={p.blur} image={toPromptCardData(item)} imageClassName={(p.compact ? "max-h-24" : "max-h-36") + " w-full object-contain"} source={video ? "thumbnail" : "original"} loading="eager" placeholderClassName="min-h-20" showRevealControl={false} />
+    </div>;
   return <section aria-label={t("选中素材信息")} className={"flex h-full min-h-0 min-w-0 flex-col bg-panel " + (p.compact ? "p-2.5 text-[11px]" : "p-3 text-xs")}>
+    {p.hideHeader ? null : (
     <header className="mb-2 flex shrink-0 items-center justify-between gap-2">
       <h2 className="flex min-w-0 items-center gap-1.5 font-semibold"><Info size={14} />{t("素材信息")}</h2>
       <div className="flex shrink-0 items-center gap-0.5">
-        {p.onExpandPrompt ? <button aria-expanded={false} aria-label={t("展开提示词")} className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs text-primary outline-none hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/35" onClick={p.onExpandPrompt} type="button"><PanelRightOpen size={15} />{t("展开提示词")}</button> : null}
+        {p.onExpandPrompt ? <button aria-expanded={false} aria-label={t("展开提示词")} className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1.5 text-xs text-primary outline-none hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/35" onClick={p.onExpandPrompt} type="button"><SidebarPanelIcon side="right" size={15} />{t("展开提示词")}</button> : null}
         {p.onClose ? <button aria-label={t("关闭信息")} className="rounded-md p-1 text-muted hover:bg-primary-soft" onClick={p.onClose} type="button"><X size={13} /></button> : null}
       </div>
     </header>
-    <div className="shrink-0 overflow-hidden rounded-lg border border-border bg-background" onLoadCapture={event => { if (event.target instanceof HTMLImageElement && event.target.naturalWidth) captureImageInfo(event.target); }}>
-      <NsfwImage alt={item.title || fileName} blurNsfwImages={p.blur} image={toPromptCardData(item)} imageClassName={(p.compact ? "max-h-24" : "max-h-36") + " w-full object-contain"} source={video ? "thumbnail" : "original"} loading="eager" placeholderClassName="min-h-20" showRevealControl={false} />
-    </div>
-    {palette.length ? <LibraryColorPalette colors={palette} /> : <div data-library-color-palette-placeholder className="mt-2 flex h-8 shrink-0 items-center rounded-md border border-dashed border-border bg-background px-2 text-[10px] text-muted" role="status">{paletteStatus === "empty" ? t("暂无颜色") : t("正在提取颜色…")}</div>}
+    )}
+    {palette.length ? (
+      <LibraryColorPalette colors={palette}>{thumbnailBlock}</LibraryColorPalette>
+    ) : (
+      <>
+        <div data-library-color-palette-placeholder className="mb-2 flex h-8 shrink-0 items-center rounded-md border border-dashed border-border bg-background px-2 text-[10px] text-muted" role="status">{paletteStatus === "empty" ? t("暂无颜色") : t("正在提取颜色…")}</div>
+        {thumbnailBlock}
+      </>
+    )}
     <div className="mt-3 grid min-w-0 gap-2">
       <textarea aria-label={t("素材名称")} rows={p.compact ? 3 : 2} className={field + " font-medium"} value={title} onChange={event=>setTitle(event.target.value)} onBlur={()=>{const value=title.trim();if(value&&value!==item.title)void save({title:value});else if(!value)setTitle(item.title);}} />
       <div className="flex flex-wrap gap-1">{item.tags.map(tag=><span className="inline-flex max-w-full items-center gap-1 rounded border border-border bg-background px-1.5 py-1 text-[10px]" key={tag}><button type="button" className="min-w-0 truncate text-muted hover:text-primary" onClick={()=>p.onFilterTag?.(tag)}>{tag}</button><button aria-label={t("移除标签") + " " + tag} type="button" className="text-muted hover:text-danger" onClick={()=>void save({tags:item.tags.filter(value=>value!==tag)})}><X size={10}/></button></span>)}</div>
@@ -93,10 +104,18 @@ export const LibraryAssetInfo = memo(function LibraryAssetInfo(p: LibraryAssetIn
     {error?<p role="alert" className="mb-2 text-xs text-danger">{error}</p>:null}
     <div className="mt-auto shrink-0">
       {typeof p.materialCount === "number" ? <div data-directory-material-count className="flex min-h-6 shrink-0 items-center justify-end gap-1 pb-1 text-[11px] text-muted tabular-nums"><Layers size={13} />{t("{count} 个素材", { count: p.materialCount })}</div> : null}
-      <div className="grid grid-cols-4 gap-1 border-t border-border pt-2">{[{label:p.favorite?t("取消收藏"):t("收藏"),icon:<Heart size={13}/>,action:()=>p.onFavorite(item.id)},{label:t("预览"),icon:<Eye size={13}/>,action:()=>p.onPreview(toPromptCardData(item))},{label:t("复制图片"),icon:<Copy size={13}/>,action:()=>p.onCopyImage(item.imageFileName)},{label:t("导出"),icon:<Download size={13}/>,action:()=>p.onExport(item.imageFileName)}].map(action=><button aria-label={action.label} key={action.label} type="button" className="flex min-h-8 items-center justify-center rounded-md border border-border text-muted hover:bg-primary-soft hover:text-primary" onClick={action.action}>{action.icon}</button>)}</div>
+      {p.showQuickActions !== false ? <div className="grid grid-cols-4 gap-1 border-t border-border pt-2">{[
+        {label:p.favorite?t("取消收藏"):t("收藏"),icon:<Heart size={13}/>,action:()=>p.onFavorite(item.id),tone:"border-capsule-clay-border bg-capsule-clay text-capsule-clay-foreground"},
+        {label:t("预览"),icon:<Eye size={13}/>,action:()=>p.onPreview(toPromptCardData(item)),tone:"border-capsule-fog-border bg-capsule-fog text-capsule-fog-foreground"},
+        {label:t("复制图片"),icon:<Copy size={13}/>,action:()=>p.onCopyImage(item.imageFileName),tone:"border-capsule-mist-border bg-capsule-mist text-capsule-mist-foreground"},
+        {label:t("导出"),icon:<Download size={13}/>,action:()=>p.onExport(item.imageFileName),tone:"border-capsule-mist-border bg-capsule-mist text-capsule-mist-foreground"},
+      ].map(action=><button aria-label={action.label} key={action.label} type="button" className={"flex min-h-8 items-center justify-center rounded-md border shadow-elevated transition-all hover:-translate-y-0.5 hover:brightness-95 "+action.tone} onClick={action.action}>{action.icon}</button>)}</div> : null}
       {p.workspaceTools ? <div className="mt-2 flex min-h-7 shrink-0 items-center justify-center rounded-lg border border-border bg-background px-2 py-1">{p.workspaceTools}</div> : null}
     </div>
-    {p.showCopyPath !== false ? <button type="button" className="mt-2 min-h-6 truncate text-left text-[10px] text-muted hover:text-primary" onClick={()=>p.onCopyText(sourcePath,t("原文件路径已复制"))}>{t("复制文件路径")}</button> : null}
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+      <span aria-label={t("素材尺寸")} className="inline-flex min-h-6 items-center gap-1 rounded-md border border-capsule-mist-border bg-capsule-mist px-2 text-[10px] text-capsule-mist-foreground tabular-nums" title={t("素材尺寸")}>{dimensions || "—"}</span>
+      {p.showCopyPath !== false ? <button type="button" className="min-h-6 truncate text-left text-[10px] text-muted hover:text-primary" onClick={()=>p.onCopyText(sourcePath,t("原文件路径已复制"))}>{t("复制文件路径")}</button> : null}
+    </div>
   </section>;
 });
 function AssetInfoRow({label,value}:{label:string;value:string}){return <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2"><span className="text-muted">{label}</span><span className="min-w-0 break-words text-right tabular-nums">{value}</span></div>;}

@@ -24,6 +24,7 @@ const ERROR_COPY: Record<string, string> = {
   ACCOUNT_OAUTH_EXPIRED: "授权已过期，请重新选择登录方式。",
   ACCOUNT_OAUTH_STATE_INVALID: "授权回调校验失败，请重新尝试。",
   ACCOUNT_OAUTH_PROVIDER_ERROR: "第三方授权失败，登录服务可能暂时不可用或未完成配置，请重新开始。",
+  ACCOUNT_OAUTH_OFFLINE_ACCESS_REQUIRED: "登录服务未授予保持登录权限，未返回长期凭据。请稍后重新授权。",
   ACCOUNT_REFRESH_FAILED: "登录已过期，请重新登录。",
   ACCOUNT_INPUT_INVALID: "请检查输入内容是否正确。",
   ACCOUNT_STORAGE_ERROR: "账号数据保存失败，请检查数据目录是否可写。",

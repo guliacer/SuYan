@@ -81,6 +81,12 @@ let currentLoginProvider: AccountLoginProviderId | null = null;
 let lastLoginMethod: AccountLoginMethod | null = null;
 /** Invalidates background profile/token work when the active local session changes. */
 let accountSessionVersion = 0;
+/** Changes only on restoration, account replacement or logout, not token/profile updates. */
+let accountIdentityVersion = 0;
+let oauthCallbackVersion = 0;
+let localRefreshInFlight: { identityVersion: number; promise: Promise<void> } | null = null;
+/** Keep a rotated credential in main-process memory until its encrypted write succeeds. */
+let pendingTokenPersistence: { identityVersion: number; payload: AccountTokenPayload; user: AccountUser } | null = null;
 let accountWriteQueue: Promise<void> = Promise.resolve();
 let tokenRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 type PendingOAuthConfirmation = AccountOAuthConfirmation & {
@@ -110,6 +116,32 @@ export function getCurrentUser(): AccountUser | null {
   return currentUser;
 }
 
+/** Main-process-only Gallery credential. Never expose this through preload/IPC. */
+export async function getCurrentGalleryAccessToken(): Promise<{
+  accessToken: string;
+  userUid: string;
+  isCurrent: () => boolean;
+}> {
+  const expectedUid = requireCurrentGuliAccount().uid;
+  if (tokenManager.isExpired() || localRefreshInFlight?.identityVersion === accountIdentityVersion
+      || pendingTokenPersistence?.identityVersion === accountIdentityVersion) await refreshLocalSession();
+  const payload = tokenManager.getPayload();
+  if (currentUser?.uid !== expectedUid || currentProvider !== GULI_IDENTITY_PROVIDER || !payload || tokenManager.isExpired()) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "请先登录账号后投稿。");
+  }
+  const version = accountSessionVersion;
+  const accessToken = payload.accessToken;
+  return {
+    accessToken,
+    userUid: expectedUid,
+    isCurrent: () => currentUser?.uid === expectedUid
+      && currentProvider === GULI_IDENTITY_PROVIDER
+      && accountSessionVersion === version
+      && tokenManager.getPayload()?.accessToken === accessToken
+      && !tokenManager.isExpired(),
+  };
+}
+
 /** 导出系统统一消费的作者信息（方案 §十六）：未登录返回 null。 */
 export function getAuthorInfo(): AuthorInfo | null {
   if (!currentUser) {
@@ -128,7 +160,8 @@ export async function getAccountBackupKey(expectedUid: string, keyId?: string) {
     if (user.uid !== expectedUid) throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "此备份仅允许导出时的同一账户导入，请切换账户。");
   };
   requireSame();
-  if (tokenManager.isExpired()) await refreshLocalSession();
+  if (tokenManager.isExpired() || localRefreshInFlight?.identityVersion === accountIdentityVersion
+      || pendingTokenPersistence?.identityVersion === accountIdentityVersion) await refreshLocalSession();
   requireSame();
   const version = accountSessionVersion;
   const result = await requestGuliBackupKey(tokenManager.getPayload()!.accessToken, keyId);
@@ -167,6 +200,7 @@ export async function initializeAccount(): Promise<AccountPublicStatus> {
   currentProvider = file.provider;
   currentLoginProvider = file.loginProvider ?? null;
   accountSessionVersion += 1;
+  accountIdentityVersion += 1;
   logger.info("account", "session:restored", { uid: file.user.uid, provider: file.provider });
 
   if (tokenManager.isExpired()) {
@@ -174,8 +208,12 @@ export async function initializeAccount(): Promise<AccountPublicStatus> {
     // 不能在此之前排定定时器：refresh token 是轮换的，重复刷新会用到已作废的旧值。
     try {
       await refreshLocalSession();
-    } catch {
-      // refreshLocalSession 只在真失效时清除登录态（网络故障保留会话）。
+    } catch (error) {
+      // Network outages preserve the encrypted session; retry only transient failures with bounded backoff.
+      const retainedPayload = tokenManager.getPayload();
+      if (currentUser && retainedPayload && isRetryableAutomaticRefresh(error)) {
+        scheduleTokenRefresh(retainedPayload.expiresAt, 1);
+      }
     }
     return getAccountStatus();
   }
@@ -238,7 +276,6 @@ export async function loginWithEmail(input: unknown): Promise<AccountPublicStatu
   // /auth/login。会话在 suyan://oauth/callback 回调里落盘并广播。
   if (!process.env.SUYAN_ACCOUNT_API_URL?.trim() && isGuliIdentityConfigured()) {
     await oauthStartLogin("email", {
-      prompt: "login",
       emailHint: normalized.email,
     });
     logger.info("account", "login-delegated-to-identity", { provider: "email" });
@@ -273,6 +310,8 @@ export async function registerWithEmail(
 
 /** 用户主动退出：清除 token 与本地会话（方案 §二十五），幂等。 */
 export async function logoutAccount(): Promise<AccountPublicStatus> {
+  oauthCallbackVersion += 1;
+  oauthCancelLogin();
   const wasLoggedIn = currentUser !== null;
   const payload = tokenManager.getPayload();
 
@@ -419,16 +458,17 @@ export async function startOAuthLogin(
     const version = accountSessionVersion;
     return startDeviceLogin((session) => {
       if (version !== accountSessionVersion) return;
-      setPendingOAuthConfirmation(session, GULI_IDENTITY_PROVIDER, session.loginProvider ?? "email", "login", "device");
-      broadcastAccountStatus();
+      void completeOAuthLogin(session, GULI_IDENTITY_PROVIDER, session.loginProvider ?? "email", "device")
+        .catch(broadcastAccountError);
     }, (error) => { if (version === accountSessionVersion) broadcastAccountStatus(error); });
   }
   return oauthStartLogin(
     normalized.provider,
-    normalized.prompt || normalized.emailHint
+    normalized.prompt || normalized.emailHint || normalized.screenHint
       ? {
           ...(normalized.prompt ? { prompt: normalized.prompt } : {}),
           ...(normalized.emailHint ? { emailHint: normalized.emailHint } : {}),
+          ...(normalized.screenHint ? { screenHint: normalized.screenHint } : {}),
         }
       : undefined,
   );
@@ -518,6 +558,7 @@ export async function unlinkOAuthIdentity(
 export function normalizeOAuthStartInput(input: unknown): {
   provider: string;
   mode?: "browser" | "device";
+  screenHint?: "signup";
   prompt?: AccountOAuthPrompt;
   emailHint?: string;
 } {
@@ -546,6 +587,10 @@ export function normalizeOAuthStartInput(input: unknown): {
     throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "登录提示模式不正确。");
   }
 
+  if (record.screenHint !== undefined && (record.screenHint !== "signup" || record.provider !== "email" || record.mode === "device")) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "注册入口参数不正确。");
+  }
+
   const emailHint = typeof record.emailHint === "string" ? record.emailHint.trim() : "";
   if (record.emailHint !== undefined && (!emailHint || emailHint.length > 320)) {
     throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "登录邮箱格式不正确。");
@@ -554,6 +599,7 @@ export function normalizeOAuthStartInput(input: unknown): {
   return {
     provider: record.provider,
     ...(record.mode ? { mode: record.mode } : {}),
+    ...(record.screenHint === "signup" ? { screenHint: record.screenHint } : {}),
     ...(record.prompt ? { prompt: record.prompt } : {}),
     ...(emailHint ? { emailHint } : {}),
   };
@@ -625,6 +671,7 @@ export async function confirmOAuthLogin(
 
 /** 取消当前 OAuth 事务或放弃待确认身份。 */
 export function cancelOAuthLogin(): { cancelled: boolean } {
+  oauthCallbackVersion += 1;
   if (pendingOAuthConfirmation) {
     clearPendingOAuthConfirmation();
     logger.info("account", "oauth-confirmation-cancelled", { provider: GULI_IDENTITY_PROVIDER });
@@ -634,9 +681,15 @@ export function cancelOAuthLogin(): { cancelled: boolean } {
   return oauthCancelLogin();
 }
 
-/** suyan:// 回调处理器（方案 §八）：校验 → 后端代交换 → 等待用户确认。 */
+/** suyan:// 回调处理器：登录成功后直接落盘会话；账号关联保留现有确认流程。 */
 export async function handleOAuthCallback(rawUrl: string): Promise<AccountPublicStatus> {
-  const { session, provider, loginProvider, purpose, expectedUid } = await oauthHandleCallback(rawUrl);
+  const identityVersion = accountIdentityVersion;
+  const callbackVersion = oauthCallbackVersion;
+  const result = await oauthHandleCallback(rawUrl);
+  if (identityVersion !== accountIdentityVersion || callbackVersion !== oauthCallbackVersion) {
+    throw new StaleTokenRefreshError();
+  }
+  const { session, provider, loginProvider, purpose, expectedUid } = result;
   if (purpose === "link") {
     if (!currentUser || !tokenManager.getPayload() || expectedUid !== currentUser.uid) {
       throw new AccountError(
@@ -644,8 +697,28 @@ export async function handleOAuthCallback(rawUrl: string): Promise<AccountPublic
         "当前登录账号已变化，无法继续绑定。",
       );
     }
+    setPendingOAuthConfirmation(session, provider, loginProvider, purpose);
+    broadcastAccountStatus();
+    return getAccountStatus();
   }
-  setPendingOAuthConfirmation(session, provider, loginProvider, purpose);
+  return completeOAuthLogin(session, provider, loginProvider);
+}
+
+async function completeOAuthLogin(
+  session: AccountSession,
+  provider: AccountProviderId,
+  loginProvider: AccountLoginProviderId,
+  loginMethod: AccountLoginMethod = loginProvider,
+): Promise<AccountPublicStatus> {
+  await persistSession(session, provider, loginProvider, {
+    broadcast: false,
+    successfulLoginMethod: loginMethod,
+  });
+  clearPendingOAuthConfirmation();
+  logger.info("account", "oauth-login-succeeded", {
+    uid: session.user.uid,
+    provider: loginProvider,
+  });
   broadcastAccountStatus();
   return getAccountStatus();
 }
@@ -847,16 +920,33 @@ async function refreshCurrentUserProfile(): Promise<void> {
   await persistCurrentUser(updatedUser, version);
 }
 
-async function refreshLocalSession(): Promise<void> {
+function refreshLocalSession(forceRefresh = false): Promise<void> {
+  const identityVersion = accountIdentityVersion;
+  if (localRefreshInFlight?.identityVersion === identityVersion) {
+    return localRefreshInFlight.promise;
+  }
+  const promise = performLocalSessionRefresh(forceRefresh).finally(() => {
+    if (localRefreshInFlight?.promise === promise) localRefreshInFlight = null;
+  });
+  localRefreshInFlight = { identityVersion, promise };
+  return promise;
+}
+
+async function performLocalSessionRefresh(forceRefresh: boolean): Promise<void> {
+  const identityVersion = accountIdentityVersion;
+  // Finish existing profile writes before rotating; newer profile saves wait on this operation.
+  await accountWriteQueue;
+  if (identityVersion !== accountIdentityVersion) throw new StaleTokenRefreshError();
   const user = currentUser;
   const version = accountSessionVersion;
   if (!user) {
     throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录。");
   }
 
-  let refreshedUser = user;
+  const retainedRotation = pendingTokenPersistence?.identityVersion === identityVersion ? pendingTokenPersistence : null;
+  let refreshedUser = retainedRotation?.user ?? user;
   try {
-    const payload = await tokenManager.refreshIfNeeded(async () => {
+    const refresher = async () => {
       const refreshToken = tokenManager.getPayload()?.refreshToken;
       if (!refreshToken) {
         throw new AccountError(ACCOUNT_ERROR_CODES.REFRESH_FAILED, "缺少刷新令牌，无法续期登录状态。");
@@ -869,7 +959,10 @@ async function refreshLocalSession(): Promise<void> {
       const session = await refreshAccountSession(refreshToken);
       refreshedUser = session.user;
       return { accessToken: session.accessToken, refreshToken: session.refreshToken, expiresAt: session.expiresAt };
-    });
+    };
+    const payload = retainedRotation?.payload ?? await (forceRefresh
+      ? tokenManager.refreshNow(refresher)
+      : tokenManager.refreshIfNeeded(refresher));
 
     if (
       version !== accountSessionVersion ||
@@ -877,6 +970,8 @@ async function refreshLocalSession(): Promise<void> {
     ) {
       return;
     }
+    const rotation = { identityVersion, payload, user: refreshedUser };
+    pendingTokenPersistence = rotation;
     await persistSession(
       {
         user: refreshedUser,
@@ -887,21 +982,19 @@ async function refreshLocalSession(): Promise<void> {
       currentProvider ?? "email",
       currentLoginProvider,
     );
+    if (pendingTokenPersistence === rotation) pendingTokenPersistence = null;
     logger.info("account", "session:refreshed", { uid: user.uid });
   } catch (error) {
     if (error instanceof StaleTokenRefreshError) {
       logger.info("account", "session:stale-refresh-ignored", {});
       throw error;
     }
-    if (version !== accountSessionVersion || currentUser?.uid !== user.uid) {
+    if (identityVersion !== accountIdentityVersion || currentUser?.uid !== user.uid) {
       logger.info("account", "session:stale-refresh-failure-ignored", {});
       throw error;
     }
     const code = error instanceof Error && "code" in error ? String((error as { code?: unknown }).code) : "";
-    logger.warn("account", "session:refresh-failed", {
-      code,
-      message: String(error),
-    });
+    logger.warn("account", "session:refresh-failed", { code });
     // 只在真失效（invalid_grant / REFRESH_FAILED）时清除登录态；网络错误 / 服务暂时不可用
     // 时保留本地会话，让用户能继续使用素材库并在恢复后自动续期（R6 / P064）。
     if (isSessionInvalidated(code) && code !== "ACCOUNT_SESSION_CHANGED") {
@@ -912,13 +1005,24 @@ async function refreshLocalSession(): Promise<void> {
 }
 
 function isSessionInvalidated(code: string): boolean {
+  if (currentProvider === GULI_IDENTITY_PROVIDER) {
+    // Guli refresh failures invalidate the session only for explicit invalid_grant/disabled-account errors.
+    return code === ACCOUNT_ERROR_CODES.REFRESH_FAILED;
+  }
   return (
     code === ACCOUNT_ERROR_CODES.REFRESH_FAILED ||
     code === ACCOUNT_ERROR_CODES.TOKEN_EXPIRED ||
-    code === ACCOUNT_ERROR_CODES.INVALID_CREDENTIALS ||
-    code === ACCOUNT_ERROR_CODES.BACKEND_NOT_CONFIGURED ||
-    code === ACCOUNT_ERROR_CODES.PROVIDER_UNAVAILABLE
+    code === ACCOUNT_ERROR_CODES.INVALID_CREDENTIALS
   );
+}
+
+function isRetryableAutomaticRefresh(error: unknown): boolean {
+  const code = error && typeof error === "object" && "code" in error
+    ? String((error as { code?: unknown }).code ?? "")
+    : "";
+  return code === ACCOUNT_ERROR_CODES.NETWORK_ERROR
+    || code === ACCOUNT_ERROR_CODES.OAUTH_SERVICE_UNAVAILABLE
+    || (code === ACCOUNT_ERROR_CODES.STORAGE_ERROR && pendingTokenPersistence?.identityVersion === accountIdentityVersion);
 }
 
 async function persistSession(
@@ -953,7 +1057,12 @@ async function persistSession(
     if (writeVersion !== accountSessionVersion) {
       return;
     }
+    if (options.successfulLoginMethod || currentUser?.uid !== session.user.uid) {
+      accountIdentityVersion += 1;
+      pendingTokenPersistence = null;
+    }
     tokenManager.setPayload(payload);
+    if (pendingTokenPersistence?.payload.accessToken === payload.accessToken) pendingTokenPersistence = null;
     currentUser = session.user;
     currentProvider = provider;
     currentLoginProvider = loginProvider;
@@ -983,6 +1092,15 @@ async function persistCurrentUser(
   if (expectedVersion !== accountSessionVersion) {
     throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前登录账号已变化。");
   }
+  const identityVersion = accountIdentityVersion;
+  if (localRefreshInFlight?.identityVersion === identityVersion
+      || pendingTokenPersistence?.identityVersion === identityVersion) {
+    await refreshLocalSession();
+    if (identityVersion !== accountIdentityVersion) {
+      throw new StaleTokenRefreshError();
+    }
+    expectedVersion = accountSessionVersion;
+  }
   const payload = tokenManager.getPayload();
   if (!currentProvider || !payload) {
     throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录。");
@@ -1004,6 +1122,8 @@ async function persistCurrentUser(
 }
 
 async function clearLocalSession(): Promise<void> {
+  accountIdentityVersion += 1;
+  pendingTokenPersistence = null;
   oauthCancelLogin();
   accountSessionVersion += 1;
   clearPendingOAuthConfirmation();
@@ -1087,23 +1207,35 @@ const TOKEN_REFRESH_MARGIN_MS = 2 * 60 * 1000;
  * 提前量内会形成热循环——而 refresh token 是轮换的，每转一圈都会烧掉一个。
  */
 const TOKEN_REFRESH_MIN_DELAY_MS = 30 * 1000;
+const TOKEN_REFRESH_RETRY_BASE_MS = 30 * 1000;
+const TOKEN_REFRESH_RETRY_MAX_MS = 5 * 60 * 1000;
 
-function scheduleTokenRefresh(expiresAt: number): void {
+function scheduleTokenRefresh(expiresAt: number, retryAttempt = 0): void {
   cancelTokenRefresh();
-  const delay = Math.max(
+  const retryDelay = retryAttempt > 0
+    ? Math.min(TOKEN_REFRESH_RETRY_MAX_MS, TOKEN_REFRESH_RETRY_BASE_MS * 2 ** (retryAttempt - 1))
+    : null;
+  const delay = retryDelay ?? Math.max(
     TOKEN_REFRESH_MIN_DELAY_MS,
     expiresAt - Date.now() - TOKEN_REFRESH_MARGIN_MS,
   );
+  const scheduledIdentityVersion = accountIdentityVersion;
 
   tokenRefreshTimer = setTimeout(() => {
     void (async () => {
       try {
-        await refreshLocalSession();
+        await refreshLocalSession(true);
       } catch (error) {
         logger.warn("account", "auto-refresh-failed", {
           code: error instanceof Error && "code" in error ? String((error as { code?: unknown }).code) : undefined,
         });
-        // refreshLocalSession 只在真失效时清会话；网络暂时不可用保留登录态，下次启动再续期。
+        if (scheduledIdentityVersion !== accountIdentityVersion) {
+          return;
+        }
+        const retainedPayload = tokenManager.getPayload();
+        if (currentUser && retainedPayload && isRetryableAutomaticRefresh(error)) {
+          scheduleTokenRefresh(retainedPayload.expiresAt, retryAttempt + 1);
+        }
       }
     })();
   }, delay);

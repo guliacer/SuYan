@@ -1,3 +1,4 @@
+import { compareTodoTasksNewestFirst } from "./todoOrder";
 import type { TodoProject, TodoTask } from "../../types";
 import { dateKeyFromTodoValue, getTodoDeadlineAt, getTodoPlannedDate, localDateKey, startOfLocalDay } from "./todoDate";
 import { clampProgress } from "./todoProgress";
@@ -25,7 +26,7 @@ export function buildTodoMonthBuckets(tasks: readonly TodoTask[], year: number, 
   });
 }
 
-/** A stable execution order: urgency, deadline, then the user's orderKey. */
+/** Execution keeps urgency and deadline rules; equivalent tasks are newest-first. */
 export function sortTodoTasksForExecution(tasks: readonly TodoTask[], now = new Date()): TodoTask[] {
   return [...tasks].sort((left, right) => {
     const statusOrder = Number(left.status === "completed") - Number(right.status === "completed");
@@ -37,7 +38,7 @@ export function sortTodoTasksForExecution(tasks: readonly TodoTask[], now = new 
     if (leftDeadline !== rightDeadline) return leftDeadline - rightDeadline;
     const leftPlanned = getTodoPlannedDate(left) ?? "9999-12-31";
     const rightPlanned = getTodoPlannedDate(right) ?? "9999-12-31";
-    return leftPlanned.localeCompare(rightPlanned) || left.orderKey.localeCompare(right.orderKey, "zh-CN") || left.createdAt.localeCompare(right.createdAt);
+    return leftPlanned.localeCompare(rightPlanned) || compareTodoTasksNewestFirst(left, right);
   });
 }
 

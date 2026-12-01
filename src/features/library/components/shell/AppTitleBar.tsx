@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Copy, Minus, PanelLeftClose, PanelLeftOpen, Pin, Square, X } from "lucide-react";
+import { Copy, Minus, Pin, Square, X } from "lucide-react";
 import { AppLogoMark } from "@/components/ui/AppLogoMark";
+import { SidebarPanelIcon } from "@/components/ui/SidebarPanelIcon";
 import { useLocale } from "@/components/LocaleProvider";
 
 type SidebarToggleButtonProps = {
@@ -123,13 +124,14 @@ function SidebarToggleButton({ isOpen, onClick }: SidebarToggleButtonProps) {
   return (
     <button
       aria-label={label}
+      aria-expanded={isOpen}
       data-feature-guide="sidebar-toggle"
       className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-transparent bg-transparent text-chrome-foreground outline-none shadow-none [-webkit-app-region:no-drag] transition-colors hover:bg-chrome-control/40 hover:text-chrome-foreground focus-visible:ring-2 focus-visible:ring-primary/30"
       title={label}
       type="button"
       onClick={onClick}
     >
-      {isOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+      <SidebarPanelIcon side="left" />
     </button>
   );
 }

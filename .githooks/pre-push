@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
 
+echo "Checking release onboarding and version-scoped update notifications before push..."
+pnpm check:release-experience
 echo "Checking bilingual release notes before push..."
 pnpm check:release-notes

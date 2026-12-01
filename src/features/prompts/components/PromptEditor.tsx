@@ -1,5 +1,5 @@
 import { Eye, EyeOff, Save } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { useLocale } from "@/components/LocaleProvider";
 import { Button } from "@/components/ui/Button";
@@ -12,6 +12,8 @@ import { PromptCardColorPicker } from "./PromptCardColorPicker";
 import { PromptTagEditor } from "./PromptTagEditor";
 import { getPromptCardToneClassNames } from "./PromptCard";
 import { promptEditorHtmlFromText, RichTextEditor } from "./RichTextEditor";
+import { PromptVoiceInputControl } from "./PromptVoiceInputControl";
+import { useVoiceInput } from "../hooks/useVoiceInput";
 
 type Props = {
   categories: PromptCategory[];
@@ -23,7 +25,13 @@ type Props = {
 };
 
 export function PromptEditor({ categories, entry, isBusy, tagSuggestions, onClose, onSave }: Props) {
-  const { t } = useLocale();
+  const editorInserterRef = useRef<((text: string) => void) | null>(null);
+  const registerTextInserter = useCallback((insert: ((text: string) => void) | null) => { editorInserterRef.current = insert; }, []);
+  const { t, isEnglish } = useLocale();
+  const voiceInput = useVoiceInput({
+    language: isEnglish ? "en-US" : "zh-CN",
+    onTranscript: (text) => editorInserterRef.current?.(text),
+  });
   const [title, setTitle] = useState(entry?.title ?? "");
   const [description, setDescription] = useState(entry?.description ?? "");
   const [content, setContent] = useState(entry?.content ?? "");
@@ -107,7 +115,7 @@ export function PromptEditor({ categories, entry, isBusy, tagSuggestions, onClos
         </div>
         <DialogCloseButton onClick={onClose} />
       </header>
-      <div className="grid min-h-0 gap-4 overflow-y-auto p-5">
+      <div className="grid min-h-0 gap-4 overflow-y-auto p-5" onFocusCapture={voiceInput.onFocusCapture} onPointerDownCapture={voiceInput.onPointerDownCapture}>
         <label className="grid gap-1.5 text-sm font-medium">{t("标题")} <TextField autoFocus value={title} onChange={(event) => setTitle(event.target.value)} /></label>
         <label className="grid gap-1.5 text-sm font-medium">{t("说明")} <TextField value={description} onChange={(event) => setDescription(event.target.value)} /></label>
         <div className="grid gap-3 min-[680px]:grid-cols-2">
@@ -144,8 +152,12 @@ export function PromptEditor({ categories, entry, isBusy, tagSuggestions, onClos
           </section>
         ) : (
           <section className="grid gap-1.5" aria-labelledby="prompt-editor-content-label">
-            <h3 className="text-sm font-medium" id="prompt-editor-content-label">{t("灵感正文")}</h3>
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-sm font-medium" id="prompt-editor-content-label">{t("灵感正文")}</h3>
+              <PromptVoiceInputControl phase={voiceInput.phase} message={voiceInput.message} shortcut={voiceInput.shortcut} inputLevel={voiceInput.inputLevel} preview={voiceInput.preview} toggleVoice={voiceInput.toggleVoice} />
+            </div>
             <RichTextEditor
+              registerTextInserter={registerTextInserter}
               value={contentHtml}
               onChange={(html, text) => {
                 setContentHtml(html);

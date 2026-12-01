@@ -5,9 +5,11 @@ import type {
   WebAssistantBounds,
   WebAssistantPrepareInput,
   WebAssistantTargetId,
+  WebAssistantVisibilityScope,
 } from "../../../src/features/library/types/webAssistant";
 import {
   WEB_ASSISTANT_CUSTOM_ID,
+  WEB_ASSISTANT_GALLERY_URL,
   findWebAssistantSite,
   partitionSlugForTarget,
 } from "../../../src/features/library/types/webAssistant";
@@ -15,6 +17,7 @@ import { AppError } from "../ipc/errors";
 import { normalizeExternalUrl } from "../app/externalUrlPolicy";
 import { logger } from "../appLogger";
 import { constrainWindowContentBounds } from "../window/windowContentBounds";
+import { isGalleryImportDeeplink, runGalleryImport } from "../library/galleryImportDeeplink";
 
 /**
  * 网页助手主进程模块。
@@ -28,8 +31,8 @@ import { constrainWindowContentBounds } from "../window/windowContentBounds";
  * - 不做"后台生成"——进入网页助手时 view 直接可见，用户在网页里自行操作；
  * - 不做登录态轮询/隐藏——平台需要登录就在 view 区里登，cookie 落到独立 partition；
  * - 每个平台一个独立 `persist:webassistant-<platform>` 分区，互不串登录态。
- * - 同时只保留当前站点的 WebContentsView。切走或退出时销毁后台页，避免
- *   每个 AI 站再挂一个 150–400MB 渲染进程；cookie 仍落在 persist 分区。
+ * - 只保留当前 AI 站点，以及用户要求记忆的一个画廊会话。画廊切走时屏外隐藏
+ *   并保持节流，其余 AI 站切走即销毁；主窗口关闭时全部释放。
  *
  * 目标 id：具名平台名（豆包/元宝/…/自定义）、生图网站目录 id（`WEB_ASSISTANT_SITES`）
  * 或自定义网址（跟随 customUrl 传入）。registry 以目标 id 为 key。
@@ -50,11 +53,29 @@ type PlatformState = {
   currentUrl: string;
   /** bounds 同步期间是否临时屏外（避免视图 0×0 闪烁，与 doubaoCanvas 思路一致）。 */
   offscreen: boolean;
+  /** Only the Gallery keeps one suspended session; other sites are still disposed. */
+  preserveSession: boolean;
 };
 
 /** 全局单例：以稳定分区 slug 为 key，同域站点（含自定义同域网址）共用 view 与登录态。 */
 const registry = new Map<string, PlatformState>();
 const ownersWithCloseHandler = new WeakSet<BrowserWindow>();
+const visibilityBlockers = new WeakMap<BrowserWindow, Set<WebAssistantVisibilityScope>>();
+
+function applyStateVisibility(state: PlatformState): void {
+  const view = state.view;
+  if (!view || view.webContents.isDestroyed()) return;
+  const blocked = state.ownerWindow ? (visibilityBlockers.get(state.ownerWindow)?.size ?? 0) > 0 : true;
+  view.setVisible(!state.offscreen && !blocked);
+}
+
+function handleGalleryImportLink(value: string): boolean {
+  if (!isGalleryImportDeeplink(value)) return false;
+  void runGalleryImport(value).catch((error: unknown) => {
+    logger.error("web-assistant", "gallery-import-link-failed", { message: String(error) });
+  });
+  return true;
+}
 
 function registryKeyFor(platform: WebAssistantTargetId, customUrl?: string | null): string {
   return partitionSlugForTarget(platform, customUrl);
@@ -148,6 +169,7 @@ function ensureState(
     ownerWindow,
     currentUrl: "",
     offscreen: true,
+    preserveSession: false,
   };
 
   ownerWindow.contentView.addChildView(view);
@@ -156,11 +178,12 @@ function ensureState(
     ownerWindow.once("closed", () => disposeWebAssistant(ownerWindow));
   }
   view.setBounds({ ...state.bounds, x: offscreenX });
-  view.setVisible(true);
+  view.setVisible(false);
   view.setBorderRadius(8);
   view.setBackgroundColor("#ffffff");
 
   view.webContents.setWindowOpenHandler(({ url }) => {
+    if (handleGalleryImportLink(url)) return { action: "deny" };
     if (isAllowedPlatformUrl(platform, url)) {
       void view.webContents.loadURL(url);
       return { action: "deny" };
@@ -170,12 +193,23 @@ function ensureState(
   });
 
   view.webContents.on("will-navigate", (event, url) => {
+    if (isGalleryImportDeeplink(url)) {
+      event.preventDefault();
+      handleGalleryImportLink(url);
+      return;
+    }
     if (isAllowedPlatformUrl(platform, url)) {
       return;
     }
     event.preventDefault();
     openExternalWebUrl(url);
   });
+
+  const rememberNavigation = (_event: unknown, url: string, isMainFrame = true) => {
+    if (isMainFrame && isAllowedPlatformUrl(platform, url)) state.currentUrl = url;
+  };
+  view.webContents.on("did-navigate", (_event, url) => rememberNavigation(_event, url));
+  view.webContents.on("did-navigate-in-page", rememberNavigation);
 
   view.webContents.on("render-process-gone", (_event, details) => {
     logger.warn("web-assistant", "render-process-gone", {
@@ -192,18 +226,15 @@ function ensureState(
 }
 
 function moveViewOffscreen(view: WebContentsView, state: PlatformState): void {
-  if (state.offscreen) {
-    return;
-  }
   state.offscreen = true;
   view.setBounds({ ...state.bounds, x: offscreenX });
-  view.setVisible(true);
+  applyStateVisibility(state);
 }
 
 function restoreViewBounds(view: WebContentsView, state: PlatformState): void {
   state.offscreen = false;
   view.setBounds(state.bounds);
-  view.setVisible(true);
+  applyStateVisibility(state);
 }
 
 export function prepareWebAssistant(
@@ -213,6 +244,7 @@ export function prepareWebAssistant(
   const platform = input.platform;
   const targetUrl = resolveTargetUrl(platform, input.customUrl);
   const state = ensureState(ownerWindow, platform, targetUrl, input.customUrl);
+  state.preserveSession ||= input.preserveSession === true && targetUrl === WEB_ASSISTANT_GALLERY_URL;
 
   const view = state.view;
   if (!view) {
@@ -226,7 +258,7 @@ export function prepareWebAssistant(
   // 显式刷新优先于「同地址不重复加载」：OAuth 场景登录后回到原 URL，若走 loadURL
   // 会整页重载丢登录态，reload() 保留会话 cookie。
   if (input.reload) {
-    state.currentUrl = targetUrl;
+    if (!state.preserveSession || !state.currentUrl) state.currentUrl = targetUrl;
     Promise.resolve(view.webContents.reload()).catch((error: unknown) => {
       logger.warn("web-assistant", "reload-failed", {
         platform,
@@ -234,7 +266,7 @@ export function prepareWebAssistant(
         message: error instanceof Error ? error.message : String(error),
       });
     });
-  } else if (state.currentUrl !== targetUrl) {
+  } else if (!state.currentUrl || (!state.preserveSession && state.currentUrl !== targetUrl)) {
     state.currentUrl = targetUrl;
     Promise.resolve(view.webContents.loadURL(targetUrl)).catch((error: unknown) => {
       logger.warn("web-assistant", "load-url-failed", {
@@ -292,31 +324,37 @@ export function showWebAssistant(
   if (!platform) {
     return { visible: true };
   }
-  // 同时只保留当前站点的渲染进程。切走立刻销毁其它 view，避免豆包/Kimi/ChatGPT
-  // 各挂一个 150–400MB Chromium renderer 在后台继续跑脚本和缓存。
-  // persist 分区里的 cookie 不受影响，下次打开仍保持登录。
   const targetKey = registryKeyFor(platform, customUrl);
-  for (const entryKey of [...registry.keys()]) {
-    if (entryKey === targetKey) continue;
-    disposePlatform(entryKey);
-  }
   const state = registry.get(targetKey);
-  if (state?.view && !state.view.webContents.isDestroyed()) {
-    restoreViewBounds(state.view, state);
+  if (!state?.view || state.ownerWindow !== _ownerWindow || state.view.webContents.isDestroyed()) {
+    return { visible: true };
   }
+  // One active native page plus one suspended Gallery session. The retained SPA
+  // preserves its route, scroll and dialog state without loading the homepage.
+  for (const [entryKey, other] of [...registry.entries()]) {
+    if (entryKey === targetKey || other.ownerWindow !== _ownerWindow) continue;
+    if (other.preserveSession && !state.preserveSession && other.view && !other.view.webContents.isDestroyed()) {
+      moveViewOffscreen(other.view, other);
+    } else {
+      disposePlatform(entryKey);
+    }
+  }
+  restoreViewBounds(state.view, state);
   return { visible: true };
 }
 
 export function setWebAssistantVisibility(
-  _ownerWindow: BrowserWindow,
+  ownerWindow: BrowserWindow,
   visible: boolean,
+  scope: WebAssistantVisibilityScope = "content",
 ): { visible: boolean } {
+  const blockers = visibilityBlockers.get(ownerWindow) ?? new Set<WebAssistantVisibilityScope>();
+  if (visible) blockers.delete(scope); else blockers.add(scope);
+  visibilityBlockers.set(ownerWindow, blockers);
   for (const state of registry.values()) {
-    if (state.view && !state.view.webContents.isDestroyed()) {
-      state.view.setVisible(visible);
-    }
+    if (state.ownerWindow === ownerWindow) applyStateVisibility(state);
   }
-  return { visible };
+  return { visible: blockers.size === 0 };
 }
 
 /**
@@ -340,7 +378,7 @@ export async function captureWebAssistant(
   if (!view || view.webContents.isDestroyed()) {
     throw new AppError("WEB_ASSISTANT_VIEW_UNAVAILABLE", "网页助手视图未就绪，请重试。");
   }
-  const image = await view.webContents.capturePage();
+  const image = await view.webContents.capturePage(undefined, { stayHidden: true });
   if (image.isEmpty()) {
     throw new AppError("WEB_ASSISTANT_CAPTURE_EMPTY", "网页截图失败，请重试。");
   }
@@ -405,19 +443,25 @@ export async function executeWebAssistantScript(
   return { value };
 }
 
-export function hideWebAssistant(_ownerWindow: BrowserWindow, platform?: WebAssistantTargetId): { visible: false } {
-  if (platform) {
-    disposePlatform(registryKeyFor(platform));
-    return { visible: false };
-  }
-  // 退出网页助手时拆掉全部站点 view，避免后台网页继续占内存。
-  for (const entryKey of [...registry.keys()]) {
-    disposePlatform(entryKey);
+export function hideWebAssistant(
+  ownerWindow: BrowserWindow,
+  platform?: WebAssistantTargetId,
+  customUrl?: string | null,
+): { visible: false } {
+  const targetKey = platform ? registryKeyFor(platform, customUrl) : null;
+  for (const [entryKey, state] of [...registry.entries()]) {
+    if (state.ownerWindow !== ownerWindow || (targetKey && entryKey !== targetKey)) continue;
+    if (state.preserveSession && state.view && !state.view.webContents.isDestroyed()) {
+      moveViewOffscreen(state.view, state);
+    } else {
+      disposePlatform(entryKey);
+    }
   }
   return { visible: false };
 }
 
 export function disposeWebAssistant(ownerWindow: BrowserWindow): { disposed: true } {
+  visibilityBlockers.delete(ownerWindow);
   for (const [entryKey, state] of [...registry.entries()]) {
     if (state.ownerWindow === ownerWindow) {
       disposePlatform(entryKey);

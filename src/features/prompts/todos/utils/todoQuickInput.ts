@@ -8,10 +8,29 @@ export function splitTodoQuickInput(input: string): string[] {
 
 export type TodoQuickInput = {
   title: string;
+  description: string;
   plannedDate?: string;
   deadlineAt?: string;
   timeEstimateMinutes?: number;
 };
+
+const TODO_TITLE_MAX_LENGTH = 24;
+
+/** 从长详情里摘出短标题：优先第一句，过长再截断，不生硬改写。 */
+export function summarizeTodoTitle(detail: string): string {
+  const cleaned = detail
+    .replace(/\s+/gu, " ")
+    .replace(/^(?:请|帮我|我要|我想|需要|记得|提醒我|看看|先|把)+/u, "")
+    .trim();
+  if (!cleaned) return "新事项";
+
+  const firstSentence = cleaned.match(/^[^。！？!?]+/u)?.[0] || cleaned;
+  const characters = Array.from(firstSentence.replace(/^[，,、；;：:\s]+|[，,、；;：:\s]+$/gu, ""));
+  if (characters.length === 0) return "新事项";
+  if (characters.length <= TODO_TITLE_MAX_LENGTH) return characters.join("");
+
+  return `${characters.slice(0, TODO_TITLE_MAX_LENGTH - 1).join("")}…`;
+}
 
 /** Parses the small, predictable subset of Super Productivity's short syntax. */
 export function parseTodoQuickInput(input: string, now = new Date()): TodoQuickInput {
@@ -35,7 +54,14 @@ export function parseTodoQuickInput(input: string, now = new Date()): TodoQuickI
     timeEstimateMinutes = Math.round(amount * (/h|小时/iu.test(estimateMatch[2] ?? "") ? 60 : 1));
     title = title.replace(estimateMatch[0], " ");
   }
-  return { title: title.replace(/\s+/gu, " ").trim(), ...(plannedDate ? { plannedDate } : {}), ...(deadlineAt ? { deadlineAt } : {}), ...(timeEstimateMinutes ? { timeEstimateMinutes } : {}) };
+  const description = title.replace(/\s+/gu, " ").trim();
+  return {
+    title: summarizeTodoTitle(description),
+    description,
+    ...(plannedDate ? { plannedDate } : {}),
+    ...(deadlineAt ? { deadlineAt } : {}),
+    ...(timeEstimateMinutes ? { timeEstimateMinutes } : {}),
+  };
 }
 
 function resolveShortDate(value: string, now: Date): string | undefined {

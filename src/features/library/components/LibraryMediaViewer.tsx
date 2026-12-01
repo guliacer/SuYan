@@ -1,16 +1,29 @@
 import { memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Expand, Eye, Film, FlipHorizontal2, FlipVertical2, Folder, FolderOpen, FolderTree, ImageOff, Inbox, Loader2, Maximize2, PanelRightClose, PanelRightOpen, RotateCw, Shrink, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, Expand, Eye, EyeOff, Film, FlipHorizontal2, FlipVertical2, Folder, FolderOpen, FolderTree, ImageOff, Images, Inbox, Loader2, Maximize2, RotateCw, Shrink, X } from "lucide-react";
+import { SidebarPanelIcon } from "@/components/ui/SidebarPanelIcon";
 import { useLocale } from "@/components/LocaleProvider";
+import { IconTooltipButton } from "@/components/ui/IconTooltipButton";
+import { MenuItem } from "@/components/ui/MenuItem";
 import type { ImageViewTransform, LibraryDirectoryNode, LibraryDirectorySettings, LibraryItem, LibraryRoot } from "../types/library";
 import { ALL_LIBRARY_DIRECTORY_ID, UNFILED_LIBRARY_DIRECTORY_ID, buildLibraryDirectoryItemIndex, getLibraryDirectoryScopedItems, compareDirectoryNodes, getDefaultLibraryItemDirectoryId, getDirectoryItemFileName, mergeLibraryDirectoryNodes, selectLibraryDirectoryItems } from "../utils/libraryDirectory";
 import { buildLibraryDirectoryColors } from "../utils/libraryDirectoryAppearance";
 import { getImageSrc } from "../utils/getImageSrc";
 import { isAudioMediaFile, isVideoMediaFile } from "../utils/mediaFileTypes";
 import { isNsfwItem } from "../utils/nsfwRating";
+import { getStoredFilmstripVisible, getStoredPromptPanelWidth, getStoredViewerPromptExpanded, storeFilmstripVisible, storePromptPanelWidth, storeViewerPromptExpanded } from "../utils/viewerPanelPrefs";
 import { DEFAULT_IMAGE_VIEW_TRANSFORM, getImageViewOrientedSize, rotateImageViewTransform, toggleImageViewHorizontalFlip, toggleImageViewVerticalFlip } from "../utils/imageViewTransform";
 import { NsfwImage } from "./NsfwImage";
 import { LibraryDirectoryResizeHandle } from "./LibraryDirectoryMode";
+
+export type LibraryMediaViewerTools = {
+  menu: ReactNode;
+  toolbar: ReactNode;
+  /** These controls share the exact state used to render the current media. */
+  canReveal: boolean;
+  isImageRevealed: boolean;
+  onToggleReveal: () => void;
+};
 
 export type LibraryMediaViewerProps = {
   items: readonly LibraryItem[];
@@ -35,6 +48,10 @@ export type LibraryMediaViewerProps = {
   onImmersiveChange?: (immersive: boolean) => void;
   renderInfo: (itemId: string, compact: boolean) => ReactNode;
   renderPromptPanel: (itemId: string, onCollapse: () => void) => ReactNode;
+  /** 在图像区渲染悬浮操作栏（头像栏 + 业务按钮 + 图像工具按钮）。 */
+  renderMediaActions?: (itemId: string, viewerTools: LibraryMediaViewerTools) => ReactNode;
+  /** 收起提示词面板时直接关闭查看器（目录模式「查看提示词」入口用，收起即返回目录网格）。 */
+  promptCollapseClosesViewer?: boolean;
 };
 
 type MediaSize = { width: number; height: number };
@@ -132,7 +149,9 @@ export function getLibraryMediaViewerNavigationIndex(count: number, currentIndex
   if (key === "End") return count - 1;
   const delta = ["ArrowLeft", "ArrowUp", "PageUp"].includes(key) ? -1 : ["ArrowRight", "ArrowDown", "PageDown"].includes(key) ? 1 : 0;
   if (!delta) return null;
-  return Math.max(0, Math.min(count - 1, currentIndex < 0 ? 0 : currentIndex + delta));
+  const base = currentIndex < 0 ? 0 : currentIndex;
+  // 循环翻页：最后一张的下一张回到第一张，第一张的上一张回到最后一张。
+  return ((base + delta) % count + count) % count;
 }
 
 export function isLibraryMediaViewerEditableTarget(target: EventTarget | null): boolean {
@@ -199,7 +218,7 @@ function directoryAncestors(directoryId: string, model: ViewerModel): string[] {
   return ancestors;
 }
 
-export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, roots, directorySettings, currentItemId, blurNsfwImages, directoryOnly = false, showDirectoryTree = true, embedded = false, initialPromptExpanded = false, promptRequestToken = 0, imageViewTransforms = {}, onSelectItem, onClose, onSaveImageViewTransform, onExitDirectory, onChangeDirectorySettings, onImmersiveChange, renderInfo, renderPromptPanel }: LibraryMediaViewerProps) {
+export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, roots, directorySettings, currentItemId, blurNsfwImages, directoryOnly = false, showDirectoryTree = true, embedded = false, initialPromptExpanded = false, promptRequestToken = 0, imageViewTransforms = {}, onSelectItem, onClose, onSaveImageViewTransform, onExitDirectory, onChangeDirectorySettings, onImmersiveChange, renderInfo, renderPromptPanel, renderMediaActions, promptCollapseClosesViewer = false }: LibraryMediaViewerProps) {
   const { t } = useLocale();
   const model = useMemo(() => buildLibraryMediaViewerModel(items, roots, directorySettings, directoryOnly), [items, roots, directorySettings, directoryOnly]);
   const itemDirectoryId = resolveLibraryMediaViewerDirectory(currentItemId, model);
@@ -214,12 +233,18 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
   const [directorySidebarWidth, setDirectorySidebarWidth] = useState(() => clampDirectorySidebarWidth(model.settings.sidebarWidth));
   const directorySidebarWidthRef = useRef(directorySidebarWidth);
   const isDirectorySidebarResizingRef = useRef(false);
-  const [isPromptExpanded, setIsPromptExpanded] = useState(initialPromptExpanded);
-  const [promptPanelWidth, setPromptPanelWidth] = useState(() => clampPromptPanelWidth(Math.min(512, Math.max(352, typeof window === "undefined" ? 420 : window.innerWidth * 0.34))));
+  // 右侧面板展示态：显式的一键提示词请求优先，否则跟随上次记忆（素材信息/提示词）。
+  const [isPromptExpanded, setIsPromptExpanded] = useState(() => initialPromptExpanded || getStoredViewerPromptExpanded());
+  const [promptPanelWidth, setPromptPanelWidth] = useState(() => {
+    const defaultWidth = Math.min(512, Math.max(352, typeof window === "undefined" ? 420 : window.innerWidth * 0.34));
+    return clampPromptPanelWidth(getStoredPromptPanelWidth(defaultWidth));
+  });
   const promptPanelWidthRef = useRef(promptPanelWidth);
   promptPanelWidthRef.current = promptPanelWidth;
   const [isPromptPanelMounted, setIsPromptPanelMounted] = useState(false);
   const [isImmersive, setIsImmersive] = useState(false);
+  // 缩略图胶片条由图像工具条上的开关按钮控制，展开状态持久化，下次打开跟随上次。
+  const [isFilmstripVisible, setIsFilmstripVisible] = useState(() => getStoredFilmstripVisible());
   const viewerRef = useRef<HTMLDivElement>(null);
   const promptToggleRef = useRef<HTMLButtonElement>(null);
   const selectItemRef = useRef(onSelectItem);
@@ -265,7 +290,9 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
   }, []);
 
   useEffect(() => {
-    setIsPromptExpanded(initialPromptExpanded);
+    const nextExpanded = initialPromptExpanded || getStoredViewerPromptExpanded();
+    setIsPromptExpanded(nextExpanded);
+    storeViewerPromptExpanded(nextExpanded);
     setIsPromptPanelMounted(false);
   }, [initialPromptExpanded, promptRequestToken]);
 
@@ -345,14 +372,32 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
     const next = clampPromptPanelWidth(promptPanelWidthRef.current - delta);
     promptPanelWidthRef.current = next;
     setPromptPanelWidth(next);
+    storePromptPanelWidth(next);
   }, []);
   const toggleDirectory = useCallback((id: string) => {
     setExpandedIds(previous => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }, []);
   const collapsePrompt = useCallback(() => {
+    if (promptCollapseClosesViewer) {
+      // 目录模式「查看提示词」入口：收起即关闭查看器，回到目录网格。
+      storeViewerPromptExpanded(false);
+      onClose();
+      return;
+    }
     setIsPromptExpanded(false);
+    storeViewerPromptExpanded(false);
     setIsPromptPanelMounted(false);
     promptToggleRef.current?.focus({ preventScroll: true });
+  }, [promptCollapseClosesViewer, onClose]);
+  const expandPrompt = useCallback(() => {
+    setIsPromptExpanded(true);
+    storeViewerPromptExpanded(true);
+  }, []);
+  const toggleFilmstrip = useCallback(() => {
+    setIsFilmstripVisible(previous => {
+      storeFilmstripVisible(!previous);
+      return !previous;
+    });
   }, []);
   const navigate = useCallback((key: string) => {
     const index = getLibraryMediaViewerNavigationIndex(directoryItems.length, currentIndex, key);
@@ -399,20 +444,26 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {!isImmersive && showDirectoryTree ? <ViewerDirectoryTree directoryOnly={directoryOnly} model={model} selectedId={directoryId} expandedIds={expandedIds} sidebarWidth={directorySidebarWidth} onSelect={selectDirectory} onToggle={toggleDirectory} onExitDirectory={onExitDirectory} onResize={resizeDirectorySidebar} /> : null}
         <main className={"group/viewer relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden " + (isImmersive ? "bg-transparent" : "bg-background")}>
-          {!isImmersive ? <div className="pointer-events-none absolute left-3 top-3 z-20 opacity-0 transition-opacity group-hover/viewer:pointer-events-auto group-hover/viewer:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+          {!isImmersive ? <div className={"absolute left-3 top-3 z-20 transition-opacity " + (embedded
+            ? "pointer-events-auto opacity-100"
+            : "pointer-events-none opacity-0 group-hover/viewer:pointer-events-auto group-hover/viewer:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100")}>
             <button aria-label={t("退出大图查看器")} className="inline-flex size-8 items-center justify-center rounded-full border border-border/70 bg-panel/90 text-foreground shadow-image outline-none backdrop-blur-sm hover:bg-panel focus-visible:ring-2 focus-visible:ring-primary/40" title={t("退出大图查看器")} type="button" onClick={onClose}><X size={16} /></button>
           </div> : null}
-          <ViewerMediaStage key={currentItem ? currentItem.id + ":" + currentItem.imageFileName + ":" + currentItem.updatedAt : directoryId} item={currentItem} savedTransform={currentItem ? imageViewTransforms[currentItem.id] ?? DEFAULT_IMAGE_VIEW_TRANSFORM : DEFAULT_IMAGE_VIEW_TRANSFORM} onSaveTransform={onSaveImageViewTransform} immersive={isImmersive} onToggleImmersive={() => setIsImmersive(previous => !previous)} blurNsfwImages={blurNsfwImages} emptyMessage={directoryItems.length ? t("请选择下方缩略图查看素材") : t("此目录没有可展示素材")} canPrevious={currentIndex > 0} canNext={currentIndex >= 0 && currentIndex < directoryItems.length - 1} onPrevious={() => navigate("ArrowLeft")} onNext={() => navigate("ArrowRight")} />
-          {!isImmersive ? <ViewerFilmstrip key={directoryId} items={directoryItems} selectedIndex={currentIndex} directoryName={directoryName} blurNsfwImages={blurNsfwImages} onSelect={selectItem} /> : null}
+          <ViewerMediaStage key={currentItem ? currentItem.id + ":" + currentItem.imageFileName + ":" + currentItem.updatedAt : directoryId} item={currentItem} savedTransform={currentItem ? imageViewTransforms[currentItem.id] ?? DEFAULT_IMAGE_VIEW_TRANSFORM : DEFAULT_IMAGE_VIEW_TRANSFORM} onSaveTransform={onSaveImageViewTransform} immersive={isImmersive} onToggleImmersive={() => setIsImmersive(previous => !previous)} blurNsfwImages={blurNsfwImages} emptyMessage={isFilmstripVisible ? t("请选择下方缩略图查看素材") : t("点击工具栏缩略图按钮可展开列表")} canPrevious={directoryItems.length > 1} canNext={directoryItems.length > 1} onPrevious={() => navigate("ArrowLeft")} onNext={() => navigate("ArrowRight")} filmstripVisible={isFilmstripVisible} onToggleFilmstrip={toggleFilmstrip} renderMediaActions={renderMediaActions} />
+          {!isImmersive && isFilmstripVisible ? <ViewerFilmstrip key={directoryId} items={directoryItems} selectedIndex={currentIndex} directoryName={directoryName} blurNsfwImages={blurNsfwImages} onSelect={selectItem} /> : null}
         </main>
         {!isImmersive ? <aside aria-label={isPromptExpanded ? t("完整提示词面板") : t("素材信息轨")} className={"relative flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-border bg-panel " + (isPromptExpanded ? "" : "w-[clamp(12rem,19vw,17rem)] max-w-[24vw]")} style={{ width: isPromptExpanded ? promptPanelWidth : undefined }} data-prompt-panel-width={isPromptExpanded ? promptPanelWidth : undefined}>
           {isPromptExpanded ? <LibraryDirectoryResizeHandle label={t("调整提示词面板宽度")} width={promptPanelWidth} min={MIN_PROMPT_PANEL_WIDTH} max={MAX_PROMPT_PANEL_WIDTH} side="left" onResize={resizePromptPanel} /> : null}
-          <header className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
-            <span className="truncate text-xs font-semibold text-muted">{isPromptExpanded ? t("提示词") : t("素材信息")}</span>
-            <button aria-expanded={isPromptExpanded} aria-label={isPromptExpanded ? t("收起提示词") : t("展开提示词")} className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-primary outline-none hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/35" ref={promptToggleRef} type="button" onClick={() => isPromptExpanded ? collapsePrompt() : setIsPromptExpanded(true)}>
-              {isPromptExpanded ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}{isPromptExpanded ? t("收起") : t("展开提示词")}
-            </button>
-          </header>
+          {/* 展开态不再显示标题栏：面板内「素材详情」卡片的关闭按钮已经承担收起职责，
+              保留这一行只会白白占掉 44px 垂直空间并和卡片标题重复。 */}
+          {!isPromptExpanded ? (
+            <header className="flex min-h-11 shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+              <span className="truncate text-xs font-semibold text-muted">{t("素材信息")}</span>
+              <button aria-expanded={isPromptExpanded} aria-label={t("展开提示词")} className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-primary outline-none hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/35" ref={promptToggleRef} type="button" onClick={expandPrompt}>
+                <SidebarPanelIcon side="right" size={15} />{t("展开提示词")}
+              </button>
+            </header>
+          ) : null}
           {!currentItem ? <p className="p-4 text-xs leading-6 text-muted">{t("请先选择素材")}</p> : isPromptExpanded ? (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden" key={currentItem.id}>
               <Suspense fallback={<PromptPanelLoading />}>
@@ -510,7 +561,7 @@ const ViewerThumbnail = memo(function ViewerThumbnail({ item, index, count, side
   </button>;
 });
 
-const ViewerMediaStage = memo(function ViewerMediaStage({ item, savedTransform, onSaveTransform, immersive, onToggleImmersive, blurNsfwImages, emptyMessage, canPrevious, canNext, onPrevious, onNext }: { item: LibraryItem | null; savedTransform: ImageViewTransform; onSaveTransform?: (itemId: string, transform: ImageViewTransform) => Promise<boolean>; immersive: boolean; onToggleImmersive: () => void; blurNsfwImages: boolean; emptyMessage: string; canPrevious: boolean; canNext: boolean; onPrevious: () => void; onNext: () => void }) {
+const ViewerMediaStage = memo(function ViewerMediaStage({ item, savedTransform, onSaveTransform, immersive, onToggleImmersive, blurNsfwImages, emptyMessage, canPrevious, canNext, onPrevious, onNext, filmstripVisible, onToggleFilmstrip, renderMediaActions }: { item: LibraryItem | null; savedTransform: ImageViewTransform; onSaveTransform?: (itemId: string, transform: ImageViewTransform) => Promise<boolean>; immersive: boolean; onToggleImmersive: () => void; blurNsfwImages: boolean; emptyMessage: string; canPrevious: boolean; canNext: boolean; onPrevious: () => void; onNext: () => void; filmstripVisible: boolean; onToggleFilmstrip: () => void; renderMediaActions?: (itemId: string, viewerTools: LibraryMediaViewerTools) => ReactNode }) {
   const { t } = useLocale();
   const surfaceRef = useRef<HTMLDivElement>(null);
   const [viewport, setViewport] = useState<MediaSize>({ width: 0, height: 0 });
@@ -530,11 +581,12 @@ const ViewerMediaStage = memo(function ViewerMediaStage({ item, savedTransform, 
   const isVideo = isVideoMediaFile(fileName);
   const isAudio = isAudioMediaFile(fileName);
   const hasMedia = Boolean(item?.imageFileName) && !isMissing && !isAudio;
-  const shouldBlur = Boolean(item && blurNsfwImages && isNsfwItem(item) && !isRevealed);
+  const canReveal = Boolean(item && blurNsfwImages && isNsfwItem(item) && hasMedia && !hasFailed);
+  const shouldBlur = canReveal && !isRevealed;
   const orientedSize = getImageViewOrientedSize(naturalSize, previewTransform.rotation);
   const fitScale = getLibraryMediaViewerFitScale(orientedSize, viewport);
   const scale = zoom.mode === "fit" ? fitScale : zoom.scale;
-  const zoomPercent = Math.max(1, Math.round(scale * 100));
+  // 缩放百分比不在工具栏展示（视觉噪音），滚轮缩放本身保持不变。
   const canZoom = hasMedia && !isVideo && !hasFailed && naturalSize.width > 0;
   const canPan = canZoom && (orientedSize.width * scale > viewport.width || orientedSize.height * scale > viewport.height);
   const originalSrc = item?.imageFileName ? getImageSrc(item.imageFileName, item.updatedAt) : "";
@@ -565,7 +617,34 @@ const ViewerMediaStage = memo(function ViewerMediaStage({ item, savedTransform, 
     });
   }, [orientedSize, scale, viewport]);
 
-  const setScale = (nextScale: number) => { setZoom({ mode: "manual", scale: nextScale }); setPan(previous => clampLibraryMediaViewerPan(previous, orientedSize, viewport, nextScale)); };
+
+  // 滚轮缩放：以鼠标位置为锚点，缩放时光标下的图像点保持不动。
+  // React 的 onWheel 是 passive 监听，preventDefault 无效，故用原生 non-passive 监听。
+  const wheelStateRef = useRef({ canZoom, scale, pan, orientedSize, viewport, fitScale });
+  wheelStateRef.current = { canZoom, scale, pan, orientedSize, viewport, fitScale };
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const handleWheel = (event: WheelEvent) => {
+      const state = wheelStateRef.current;
+      if (!state.canZoom) return;
+      event.preventDefault();
+      const rect = surface.getBoundingClientRect();
+      const offsetX = event.clientX - rect.left - state.viewport.width / 2;
+      const offsetY = event.clientY - rect.top - state.viewport.height / 2;
+      const factor = Math.exp(-event.deltaY * 0.0015);
+      const nextScale = Math.min(8, Math.max(0.05, state.scale * factor));
+      const ratio = nextScale / state.scale;
+      const nextPan = clampLibraryMediaViewerPan({
+        x: offsetX - (offsetX - state.pan.x) * ratio,
+        y: offsetY - (offsetY - state.pan.y) * ratio,
+      }, state.orientedSize, state.viewport, nextScale);
+      setZoom({ mode: "manual", scale: nextScale });
+      setPan(nextPan);
+    };
+    surface.addEventListener("wheel", handleWheel, { passive: false });
+    return () => surface.removeEventListener("wheel", handleWheel);
+  }, []);
   const previewOrSaveTransform = (next: ImageViewTransform, save: boolean) => {
     setPreviewTransform(next);
     setPan({ x: 0, y: 0 });
@@ -593,7 +672,7 @@ const ViewerMediaStage = memo(function ViewerMediaStage({ item, savedTransform, 
   const flipNext = toggleImageViewHorizontalFlip(previewTransform);
   const flipVerticalNext = toggleImageViewVerticalFlip(previewTransform);
 
-  return <section aria-label={t("大图预览")} className={"group relative flex min-h-0 flex-1 overflow-hidden " + (immersive ? "media-viewer-immersive" : "bg-background")} data-media-viewer-stage data-media-viewer-immersive={immersive ? "true" : "false"}>
+  return <section aria-label={t("大图预览")} className={"group relative flex min-h-0 flex-1 overflow-hidden " + (immersive ? "media-viewer-immersive" : "bg-background")} data-feature-guide="prompt-detail-media" data-media-viewer-stage data-media-viewer-immersive={immersive ? "true" : "false"}>
     <div aria-busy={hasMedia && !hasFailed && isLoading} className={"absolute inset-0 overflow-hidden " + (immersive ? "" : "bg-background ") + (canPan ? isDragging ? "cursor-grabbing" : "cursor-grab" : "")} ref={surfaceRef} style={{ touchAction: isVideo ? "auto" : "none" }}
       onPointerDown={event => {
         if (event.button !== 0 || !canPan || (event.target instanceof Element && event.target.closest("button, input, select, textarea, video"))) return;
@@ -611,29 +690,59 @@ const ViewerMediaStage = memo(function ViewerMediaStage({ item, savedTransform, 
         <img alt={item?.title || t("效果图")} className={"absolute left-1/2 top-1/2 block max-w-none select-none object-contain " + (shouldBlur ? "blur-2xl" : "")} decoding="async" draggable={false} fetchPriority="high" key={src} src={src} style={{ width: naturalSize.width ? naturalSize.width * scale : "100%", height: naturalSize.height ? naturalSize.height * scale : "100%", transform: imageTransform }} onError={() => { setHasFailed(true); setIsLoading(false); }} onLoad={event => { setNaturalSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); setIsLoading(false); }} />
       ) : <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center text-muted" role="status"><ImageOff size={34} /><p className="text-sm font-medium">{friendlyMessage}</p><p className="max-w-sm text-xs leading-6">{isMissing || hasFailed ? t("请确认源文件仍存在且可以读取，或选择其他素材继续浏览。") : t("选择左侧目录或下方缩略图继续浏览。")}</p>{hasFailed ? <button className="rounded-md border border-border bg-panel px-3 py-1.5 text-xs text-foreground hover:bg-primary-soft" type="button" onClick={() => { setRetry(previous => previous + 1); setHasFailed(false); setIsLoading(true); }}>{t("重试")}</button> : null}</div>}
       {hasMedia && !hasFailed && isLoading ? <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-muted" role="status"><Loader2 className="animate-spin" size={22} /><span className="sr-only">{t("正在读取素材")}</span></div> : null}
-      {shouldBlur && hasMedia && !hasFailed ? <button className="absolute bottom-4 left-1/2 inline-flex -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-panel px-4 py-2 text-xs text-foreground shadow-image outline-none hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/35" type="button" onClick={() => setIsRevealed(true)}><Eye size={15} />{isVideo ? t("显示视频") : t("显示图像")}</button> : null}
     </div>
-    {canPrevious ? <button aria-label={t("上一张")} className="absolute left-2 top-1/2 z-10 flex h-28 w-14 -translate-y-1/2 items-center justify-start rounded-lg text-foreground opacity-0 outline-none transition-opacity hover:opacity-100 focus-visible:opacity-100" data-media-viewer-previous type="button" onClick={onPrevious}><span className="rounded-full border border-border/70 bg-panel/85 p-2 shadow-image hover:bg-panel"><ChevronLeft size={20} /></span></button> : null}
-    {canNext ? <button aria-label={t("下一张")} className="absolute right-2 top-1/2 z-10 flex h-28 w-14 -translate-y-1/2 items-center justify-end rounded-lg text-foreground opacity-0 outline-none transition-opacity hover:opacity-100 focus-visible:opacity-100" data-media-viewer-next type="button" onClick={onNext}><span className="rounded-full border border-border/70 bg-panel/85 p-2 shadow-image hover:bg-panel"><ChevronRight size={20} /></span></button> : null}
+    {canPrevious ? <div className="group/prev absolute bottom-0 left-0 top-0 z-10 flex w-20 items-center justify-start pl-1.5"><button aria-label={t("上一张")} className="flex h-28 w-12 items-center justify-start rounded-lg text-foreground opacity-0 outline-none transition-opacity duration-200 focus-visible:opacity-100 group-hover/prev:opacity-100" data-media-viewer-previous type="button" onClick={onPrevious}><span className="rounded-full border border-border/70 bg-panel/85 p-2 shadow-image hover:bg-panel"><ChevronLeft size={20} /></span></button></div> : null}
+    {canNext ? <div className="group/next absolute bottom-0 right-0 top-0 z-10 flex w-20 items-center justify-end pr-1.5"><button aria-label={t("下一张")} className="flex h-28 w-12 items-center justify-end rounded-lg text-foreground opacity-0 outline-none transition-opacity duration-200 focus-visible:opacity-100 group-hover/next:opacity-100" data-media-viewer-next type="button" onClick={onNext}><span className="rounded-full border border-border/70 bg-panel/85 p-2 shadow-image hover:bg-panel"><ChevronRight size={20} /></span></button></div> : null}
     {immersive ? <div className="absolute right-0 top-0 z-30 flex h-16 w-20 items-start justify-end p-3 opacity-0 transition-opacity hover:opacity-100 focus-within:opacity-100 [-webkit-app-region:no-drag]" data-media-viewer-immersive-exit><button aria-label={t("退出沉浸模式")} className="rounded-md border border-border/70 bg-panel/85 p-1.5 text-foreground shadow-image outline-none [-webkit-app-region:no-drag] hover:bg-panel focus-visible:ring-2 focus-visible:ring-primary/40" type="button" onClick={onToggleImmersive}><Shrink size={17} /></button></div> : null}
-    {!immersive ? <div className="pointer-events-none absolute right-3 top-3 z-10 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
-      <div className="flex max-w-[min(100%,360px)] items-center gap-1.5 rounded-lg border border-border/70 bg-panel/90 px-2 py-1.5 text-[10px] text-muted shadow-image backdrop-blur-sm">
-        <span className="max-w-24 truncate tabular-nums">{naturalSize.width > 0 ? naturalSize.width + " × " + naturalSize.height : isVideo ? t("视频") : t("图像")}</span>
-        <ViewerToolButton active={zoom.mode === "fit"} disabled={!canZoom} icon={<Maximize2 size={13} />} label={t("适应窗口")} onClick={() => { setZoom({ mode: "fit", scale: 1 }); setPan({ x: 0, y: 0 }); }} />
-        <button aria-label={t("原始尺寸 100%")} aria-pressed={zoom.mode === "manual" && scale === 1} className={"rounded-md px-1.5 py-1 text-[10px] outline-none hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/35 disabled:opacity-40 " + (zoom.mode === "manual" && scale === 1 ? "bg-primary-soft text-primary" : "text-muted")} disabled={!canZoom} type="button" onClick={() => { setZoom({ mode: "manual", scale: 1 }); setPan({ x: 0, y: 0 }); }}>100%</button>
-        <ViewerToolButton active={previewTransform.rotation !== savedTransform.rotation} dataAction="rotate" disabled={!canZoom} icon={<RotateCw size={13} />} label={t("旋转（左键预览，右键记住）")} onClick={() => previewOrSaveTransform(rotateNext, false)} onContextMenu={event => handleTransformContextMenu(event, rotateNext)} />
-        <ViewerToolButton active={previewTransform.flipHorizontal !== savedTransform.flipHorizontal} dataAction="flip-horizontal" disabled={!canZoom} icon={<FlipHorizontal2 size={13} />} label={t("水平镜像（左键预览，右键记住）")} onClick={() => previewOrSaveTransform(flipNext, false)} onContextMenu={event => handleTransformContextMenu(event, flipNext)} />
-        <ViewerToolButton active={previewTransform.flipVertical !== savedTransform.flipVertical} dataAction="flip-vertical" disabled={!canZoom} icon={<FlipVertical2 size={13} />} label={t("垂直镜像（左键预览，右键记住）")} onClick={() => previewOrSaveTransform(flipVerticalNext, false)} onContextMenu={event => handleTransformContextMenu(event, flipVerticalNext)} />
-        <ViewerToolButton dataImmersiveToggle icon={<Expand size={13} />} label={t("进入沉浸模式")} onClick={onToggleImmersive} />
-        <ZoomOut className="shrink-0 text-muted" size={11} />
-        <input aria-label={t("图像缩放")} aria-valuetext={zoomPercent + "%"} className="w-16 accent-primary disabled:opacity-40" disabled={!canZoom} max={Math.max(400, Math.ceil(fitScale * 100), zoomPercent)} min={Math.max(1, Math.min(10, Math.floor(fitScale * 100)))} step={1} type="range" value={zoomPercent} onChange={event => setScale(Number(event.target.value) / 100)} />
-        <ZoomIn className="shrink-0 text-muted" size={11} /><span className="w-8 text-right tabular-nums">{canZoom ? zoomPercent + "%" : "—"}</span>
+    {(() => {
+      // 「图像工具」菜单内的视图项：左键预览，右键把当前朝向保存为素材默认值。
+      // 收纳进菜单后右键语义不可见，因此每项右侧带「右键记住」提示。
+      const viewerToolMenuItems = <>
+        <MenuItem active={zoom.mode === "fit"} disabled={!canZoom} icon={<Maximize2 size={14} />} label={t("适应窗口")} onSelect={() => { setZoom({ mode: "fit", scale: 1 }); setPan({ x: 0, y: 0 }); }} />
+        <MenuItem active={previewTransform.rotation !== savedTransform.rotation} disabled={!canZoom} icon={<RotateCw size={14} />} hint={t("右键记住")} label={t("旋转 90°")} onSelect={() => previewOrSaveTransform(rotateNext, false)} onContextMenu={event => handleTransformContextMenu(event, rotateNext)} />
+        <MenuItem active={previewTransform.flipHorizontal !== savedTransform.flipHorizontal} disabled={!canZoom} icon={<FlipHorizontal2 size={14} />} hint={t("右键记住")} label={t("水平镜像")} onSelect={() => previewOrSaveTransform(flipNext, false)} onContextMenu={event => handleTransformContextMenu(event, flipNext)} />
+        <MenuItem active={previewTransform.flipVertical !== savedTransform.flipVertical} disabled={!canZoom} icon={<FlipVertical2 size={14} />} hint={t("右键记住")} label={t("垂直镜像")} onSelect={() => previewOrSaveTransform(flipVerticalNext, false)} onContextMenu={event => handleTransformContextMenu(event, flipVerticalNext)} />
         {transformStatus ? <span className="sr-only" role="status">{transformStatus}</span> : null}
-      </div>
-    </div> : null}
+      </>;
+
+      // 工具栏位：缩略图开关与沉浸，与业务按钮同节奏（34px 方钮 + 14px 图标）。
+      const viewerToolBarButtons = <>
+        <IconTooltipButton active={filmstripVisible} ariaLabel={filmstripVisible ? t("隐藏缩略图列表") : t("显示缩略图列表")} icon={<Images size={14} />} label={filmstripVisible ? t("隐藏缩略图列表") : t("显示缩略图列表")} pressed={filmstripVisible} size="md" tone="mist" tooltipAlign="center" tooltipPlacement="below" variant="subtle" onClick={onToggleFilmstrip} />
+        <IconTooltipButton ariaLabel={t("进入沉浸模式")} icon={<Expand size={14} />} label={t("进入沉浸模式")} size="md" tone="mist" tooltipAlign="center" tooltipPlacement="below" variant="subtle" onClick={onToggleImmersive} />
+      </>;
+
+      // 独立使用场景（宿主未注入 renderMediaActions）的兜底工具条：保留原视图工具全集。
+      const legacyToolButtons = <>
+        {canReveal ? <ViewerToolButton active={isRevealed} icon={isRevealed ? <EyeOff size={14} /> : <Eye size={14} />} label={isRevealed ? t("恢复模糊") : isVideo ? t("显示视频") : t("显示图像")} onClick={() => setIsRevealed(previous => !previous)} /> : null}
+        <ViewerToolButton active={zoom.mode === "fit"} disabled={!canZoom} icon={<Maximize2 size={14} />} label={t("适应窗口")} onClick={() => { setZoom({ mode: "fit", scale: 1 }); setPan({ x: 0, y: 0 }); }} />
+        <ViewerToolButton active={previewTransform.rotation !== savedTransform.rotation} dataAction="rotate" disabled={!canZoom} icon={<RotateCw size={14} />} label={t("旋转（左键预览，右键记住）")} onClick={() => previewOrSaveTransform(rotateNext, false)} onContextMenu={event => handleTransformContextMenu(event, rotateNext)} />
+        <ViewerToolButton active={previewTransform.flipHorizontal !== savedTransform.flipHorizontal} dataAction="flip-horizontal" disabled={!canZoom} icon={<FlipHorizontal2 size={14} />} label={t("水平镜像（左键预览，右键记住）")} onClick={() => previewOrSaveTransform(flipNext, false)} onContextMenu={event => handleTransformContextMenu(event, flipNext)} />
+        <ViewerToolButton active={previewTransform.flipVertical !== savedTransform.flipVertical} dataAction="flip-vertical" disabled={!canZoom} icon={<FlipVertical2 size={14} />} label={t("垂直镜像（左键预览，右键记住）")} onClick={() => previewOrSaveTransform(flipVerticalNext, false)} onContextMenu={event => handleTransformContextMenu(event, flipVerticalNext)} />
+      </>;
+
+      // 沉浸模式：隐藏全部工具栏（头像栏/业务按钮/图像工具），只保留左右翻页与右上角退出按钮。
+      if (immersive) return null;
+      // 有 renderMediaActions 时（LibraryView 注入），视图工具拆成「工具栏位」与「菜单项」两组交回宿主；
+      // 否则保留查看器自带的右上角工具条，兼容其它独立使用场景。
+      if (renderMediaActions && item) {
+        return <div className="pointer-events-none absolute inset-x-4 bottom-5 z-20 min-[900px]:inset-x-6 group-hover/viewer:pointer-events-auto group-hover/viewer:opacity-100 group-focus-within/viewer:pointer-events-auto">
+          {renderMediaActions(item.id, { menu: viewerToolMenuItems, toolbar: viewerToolBarButtons, canReveal, isImageRevealed: isRevealed, onToggleReveal: () => setIsRevealed(previous => !previous) })}
+        </div>;
+      }
+      return <div className="pointer-events-none absolute right-3 top-3 z-10 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
+        <div className="flex max-w-[min(100%,420px)] items-center gap-1.5 rounded-lg border border-border/70 bg-panel/90 px-2 py-1.5 text-[10px] text-muted shadow-image backdrop-blur-sm">{legacyToolButtons}<span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-border/80" />{viewerToolBarButtons}</div>
+      </div>;
+    })()}
   </section>;
 });
 
-function ViewerToolButton({ icon, label, active = false, disabled = false, dataAction, dataImmersiveToggle = false, onClick, onContextMenu }: { icon: ReactNode; label: string; active?: boolean; disabled?: boolean; dataAction?: string; dataImmersiveToggle?: boolean; onClick: () => void; onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void }) {
-  return <button aria-label={label} aria-pressed={active || undefined} className={"inline-flex size-7 shrink-0 items-center justify-center rounded-md outline-none transition-colors hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/35 disabled:cursor-default disabled:opacity-35 " + (active ? "bg-primary-soft text-primary" : "text-muted hover:text-foreground")} data-media-viewer-action={dataAction} data-media-viewer-immersive-toggle={dataImmersiveToggle ? "true" : undefined} disabled={disabled} title={label} type="button" onClick={onClick} onContextMenu={onContextMenu}>{icon}</button>;
+/** 图像工具按钮的分类浅色（低不透明度），与业务悬浮栏的 capsule 色板一致。 */
+const viewerToolTones = {
+  fog: "border-capsule-fog-border/55 bg-capsule-fog/55 text-capsule-fog-foreground/90",
+  mist: "border-capsule-mist-border/55 bg-capsule-mist/55 text-capsule-mist-foreground/90",
+  lavender: "border-capsule-lavender-border/55 bg-capsule-lavender/55 text-capsule-lavender-foreground/90",
+} as const;
+
+function ViewerToolButton({ icon, label, active = false, disabled = false, dataAction, dataImmersiveToggle = false, tone = "fog", onClick, onContextMenu }: { icon: ReactNode; label: string; active?: boolean; disabled?: boolean; dataAction?: string; dataImmersiveToggle?: boolean; tone?: keyof typeof viewerToolTones; onClick: () => void; onContextMenu?: (event: MouseEvent<HTMLButtonElement>) => void }) {
+  return <button aria-label={label} aria-pressed={active || undefined} className={"inline-flex size-8 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/35 disabled:cursor-default disabled:opacity-35 " + (active ? "border-primary bg-primary text-primary-foreground" : viewerToolTones[tone]) + " hover:brightness-95"} data-media-viewer-action={dataAction} data-media-viewer-immersive-toggle={dataImmersiveToggle ? "true" : undefined} disabled={disabled} title={label} type="button" onClick={onClick} onContextMenu={onContextMenu}>{icon}</button>;
 }

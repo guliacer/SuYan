@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Blocks, CloudDownload, Download, ExternalLink, Link2, LoaderCircle, RotateCcw, Trash2 } from "lucide-react";
+import { AlertTriangle, Blocks, Download, LoaderCircle, RotateCcw, Trash2 } from "lucide-react";
 import { useLocale } from "@/components/LocaleProvider";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/Button";
@@ -22,6 +22,9 @@ import {
 } from "../utils/statusFeedback";
 import { VideoRuntimeInstallBanner } from "./VideoRuntimeInstallBanner";
 import { NsfwRuntimeInstallBanner } from "./NsfwRuntimeInstallBanner";
+import { AsrModelManager } from "@/features/prompts/todos/components/AsrModelManager";
+import { DependencySetupPanel } from "./DependencySetupPanel";
+import type { AsrModelPaths } from "@/types/suyanApi";
 
 type ModuleManagementDialogProps = {
   isBusy: boolean;
@@ -54,6 +57,10 @@ export function ModuleManagementDialog({
   const [activeModuleAction, setActiveModuleAction] = useState<ModuleAction | null>(null);
   const [modulePendingDelete, setModulePendingDelete] = useState<BuiltinModuleId | null>(null);
   const [feedbackText, setFeedbackText] = useState("");
+  const [asrPaths, setAsrPaths] = useState<AsrModelPaths | null>(null);
+  const [asrInstalledCount, setAsrInstalledCount] = useState<number | null>(null);
+  const [asrRefreshKey, setAsrRefreshKey] = useState(0);
+  const [manualInstallBusy, setManualInstallBusy] = useState(false);
   /** 超分引擎的直装状态：面板里直接下载，不必先跳去超分工作台。 */
   const [upscaleInstall, setUpscaleInstall] = useState<{
     engine: UpscaleEngine;
@@ -146,7 +153,7 @@ export function ModuleManagementDialog({
     [modulePendingDelete, rows],
   );
 
-  const isActionBusy = isBusy || isProbing || activeModuleAction !== null;
+  const isActionBusy = isBusy || isProbing || activeModuleAction !== null || manualInstallBusy;
 
   async function handleToggleEnabled(row: ModuleManagementRow, nextEnabled: boolean) {
     if (!row.canToggleEnabled || isActionBusy) {
@@ -253,11 +260,26 @@ export function ModuleManagementDialog({
               ))}
             </div>
           </section>
-          {/* 网盘手动下载入口放在「提示词」与「依赖」两组之间：
-              在线下载走 GitHub/CDN 在国内经常很慢，需要一条人工兜底路径。 */}
-          {group.category === "prompt" ? <CloudDownloadNotice /> : null}
+          {group.category === "prompt" ? (
+            <DependencySetupPanel
+              isBusy={isActionBusy || upscaleInstall !== null}
+              asrPaths={asrPaths}
+              asrInstalledCount={asrInstalledCount}
+              onBusyChange={setManualInstallBusy}
+              onAsrModelsChanged={(count) => {
+                setAsrInstalledCount(count);
+                setAsrRefreshKey((key) => key + 1);
+              }}
+            />
+          ) : null}
           </Fragment>
     ))}
+        <AsrModelManager
+          disabled={isActionBusy || upscaleInstall !== null}
+          onPathsLoaded={setAsrPaths}
+          onInstalledCountChanged={setAsrInstalledCount}
+          refreshKey={asrRefreshKey}
+        />
       </div>
   );
 
@@ -333,47 +355,6 @@ export function ModuleManagementDialog({
       </AppDialog>
       {deleteConfirmation}
     </>
-  );
-}
-
-/**
- * 依赖文件的网盘手动下载入口。
- * 在线下载走 GitHub / CDN 在国内经常很慢甚至失败，得给一条人工兜底路径。
- * 点击用 openExternalUrl 走系统默认浏览器打开，不在应用内嵌网页。
- */
-const DEPENDENCY_PAN_URL = "https://pan.quark.cn/s/6b2fd0d256f5";
-
-function CloudDownloadNotice() {
-  const { t } = useLocale();
-  return (
-    <section className="grid gap-2 rounded-md border border-primary/25 bg-primary-soft/45 p-4">
-      <div className="flex items-start gap-2.5">
-        <span
-          className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
-          aria-hidden="true"
-        >
-          <CloudDownload className="size-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-foreground">{t("手动下载全部依赖文件")}</p>
-          <p className="mt-1 text-xs leading-5 text-muted">
-            {t("在线下载慢或失败时，可以手动到网盘下载全部依赖文件。")}
-          </p>
-          <button
-            type="button"
-            className="mt-2 inline-flex max-w-full items-center gap-1.5 rounded-lg border border-primary/30 bg-background px-2.5 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
-            onClick={() => {
-              void window.suyanApi.openExternalUrl(DEPENDENCY_PAN_URL);
-            }}
-          >
-            <Link2 className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t("点击这里可以手动到网盘下载全部依赖文件")}</span>
-            <ExternalLink className="size-3 shrink-0 opacity-70" aria-hidden="true" />
-          </button>
-          <p className="mt-1.5 break-all text-[11px] leading-4 text-muted">{DEPENDENCY_PAN_URL}</p>
-        </div>
-      </div>
-    </section>
   );
 }
 

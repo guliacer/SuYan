@@ -68,6 +68,8 @@ import {
 } from "./libraryPaths";
 
 import { normalizeCanvasBackground } from "../../../src/features/library/utils/canvasBackground";
+import { normalizePromptDetailEditorSettings } from "../../../src/features/prompts/utils/promptViewSettings";
+import { isPromptLibraryFilters, normalizePromptLibraryFilters } from "../../../src/features/prompts/utils/promptLibraryPrefs";
 import {
   defaultVisualLifeSettings,
   isVisualLifeEffectId,
@@ -407,31 +409,47 @@ function createDefaultViewSettings(): LibraryViewSettings {
 }
 
 function createDefaultPromptViewSettings(): PromptViewSettings {
-  return { sidebarMode: "expanded", sidebarWidth: 220, viewMode: "grid", sortMode: "updated", cardDensity: "comfortable", todoSidebarVisible: false, todoSidebarWidth: 280 };
+  return {
+    libraryFilters: null,
+    sidebarMode: "expanded",
+    sidebarWidth: 220,
+    viewMode: "grid",
+    sortMode: "created",
+    cardDensity: "comfortable",
+    todoSidebarVisible: false,
+    todoSidebarWidth: 280,
+    promptDetailEditorHeight: null,
+    promptDetailEditorHeightCustomized: false,
+  };
 }
 
 function normalizePromptViewSettings(input: unknown): PromptViewSettings {
   if (!isRecord(input)) return createDefaultPromptViewSettings();
   return {
+    libraryFilters: input.libraryFilters == null ? null : normalizePromptLibraryFilters(input.libraryFilters),
     sidebarMode: input.sidebarMode === "compact" || input.sidebarMode === "hidden" ? input.sidebarMode : "expanded",
     sidebarWidth: typeof input.sidebarWidth === "number" && Number.isFinite(input.sidebarWidth) ? Math.min(360, Math.max(180, Math.round(input.sidebarWidth))) : 220,
     viewMode: input.viewMode === "list" ? "list" : "grid",
-    sortMode: input.sortMode === "manual" || input.sortMode === "created" || input.sortMode === "lastUsed" || input.sortMode === "usageCount" || input.sortMode === "name" ? input.sortMode : "updated",
+    sortMode: input.sortMode === "manual" || input.sortMode === "updated" || input.sortMode === "lastUsed" || input.sortMode === "usageCount" || input.sortMode === "name" ? input.sortMode : "created",
     cardDensity: input.cardDensity === "compact" ? "compact" : "comfortable",
     todoSidebarVisible: input.todoSidebarVisible === true,
     todoSidebarWidth: typeof input.todoSidebarWidth === "number" && Number.isFinite(input.todoSidebarWidth) ? Math.min(380, Math.max(220, Math.round(input.todoSidebarWidth))) : 280,
+    ...normalizePromptDetailEditorSettings(input),
   };
 }
 
 function isPromptViewSettings(input: unknown): input is PromptViewSettings {
   return isRecord(input) &&
+    (input.libraryFilters == null || isPromptLibraryFilters(input.libraryFilters)) &&
     (input.sidebarMode === "expanded" || input.sidebarMode === "compact" || input.sidebarMode === "hidden") &&
     typeof input.sidebarWidth === "number" &&
     (input.viewMode === "grid" || input.viewMode === "list") &&
     (input.sortMode === "manual" || input.sortMode === "updated" || input.sortMode === "created" || input.sortMode === "lastUsed" || input.sortMode === "usageCount" || input.sortMode === "name") &&
     (input.cardDensity === "compact" || input.cardDensity === "comfortable") &&
     (input.todoSidebarVisible === undefined || typeof input.todoSidebarVisible === "boolean") &&
-    (input.todoSidebarWidth === undefined || typeof input.todoSidebarWidth === "number");
+    (input.todoSidebarWidth === undefined || typeof input.todoSidebarWidth === "number") &&
+    (input.promptDetailEditorHeight === undefined || input.promptDetailEditorHeight === null || (typeof input.promptDetailEditorHeight === "number" && Number.isFinite(input.promptDetailEditorHeight))) &&
+    (input.promptDetailEditorHeightCustomized === undefined || typeof input.promptDetailEditorHeightCustomized === "boolean");
 }
 
 function normalizeCategoryWorkspace(input: unknown): CategoryWorkspaceState {

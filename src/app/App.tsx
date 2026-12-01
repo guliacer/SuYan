@@ -1,6 +1,7 @@
 import { lazy, Profiler, Suspense, useEffect, type ProfilerOnRenderCallback } from "react";
 import { ExportProgressPanel } from "@/components/ui/ExportProgressPanel";
 import { useLocale } from "@/components/LocaleProvider";
+import { VoiceInputProvider } from "@/features/prompts/hooks/useVoiceInput";
 
 const LibraryView = lazy(() => import("@/features/library").then((module) => ({ default: module.LibraryView })));
 
@@ -26,12 +27,14 @@ const handleProfilerRender: ProfilerOnRenderCallback = (_id, phase, actualDurati
 
 export function App() {
   return (
-    <Profiler id="LibraryView" onRender={handleProfilerRender}>
+    <VoiceInputProvider>
+      <Profiler id="LibraryView" onRender={handleProfilerRender}>
       <ExportProgressPanel />
       <Suspense fallback={<AppLoadingFallback />}>
         <LibraryView />
       </Suspense>
-    </Profiler>
+      </Profiler>
+    </VoiceInputProvider>
   );
 }
 

@@ -24,6 +24,7 @@ import { CAPSULE_TONES, type CapsuleTone } from "@/components/ui/capsuleTones";
 import { clampOverlayPosition, getAppOverlayBounds } from "@/components/ui/overlayPosition";
 import type { StatusFeedbackMessage } from "../utils/statusFeedback";
 import { useLibraryStore } from "../store/useLibraryStore";
+import { useWebAssistantOverlay } from "../hooks/useWebAssistantOverlay";
 import {
   WEB_ASSISTANT_CUSTOM_ID,
   WEB_ASSISTANT_DEFAULT_SITE_ID,
@@ -44,6 +45,7 @@ export type WebAssistantViewProps = {
   isImportMenuOpen: boolean;
   /** 首次功能引导显示时，原生网页视图必须暂时隐藏，DOM 引导才能位于最上层。 */
   isFeatureGuideOpen: boolean;
+  isApplicationOverlayOpen?: boolean;
   onNotify: (message: StatusFeedbackMessage) => void;
 };
 
@@ -158,7 +160,7 @@ function clampDirectoryPosition(anchor: DOMRect): DirectoryPosition {
   return { left, maxHeight, top, width };
 }
 
-export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, onNotify }: WebAssistantViewProps) {
+export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, isApplicationOverlayOpen = false, onNotify }: WebAssistantViewProps) {
   const { t } = useLocale();
   const savedUrls = useLibraryStore((state) => state.webAssistantCustomUrls);
   const addWebAssistantCustomUrl = useLibraryStore((state) => state.addWebAssistantCustomUrl);
@@ -189,8 +191,11 @@ export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, onNotif
   const [loadState, setLoadState] = useState<WebAssistantLoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [directoryPosition, setDirectoryPosition] = useState<DirectoryPosition | null>(null);
-  /** 目录或导入浮层打开时，网页视图隐藏前的截图，用于在 DOM 里撑住网页块区域。 */
-  const [webSnapshot, setWebSnapshot] = useState<string | null>(null);
+  const webSnapshot = useWebAssistantOverlay(
+    isDirectoryOpen || isImportMenuOpen || isFeatureGuideOpen || isApplicationOverlayOpen,
+    platform,
+    platform === CUSTOM_PLATFORM ? committedCustomUrl : null,
+  );
 
   const hostRef = useRef<HTMLDivElement | null>(null);
   const directoryTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -282,40 +287,6 @@ export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, onNotif
       window.removeEventListener("scroll", updateDirectoryPosition, true);
     };
   }, [isDirectoryOpen]);
-
-  useLayoutEffect(() => {
-    const hasForegroundOverlay = isDirectoryOpen || isImportMenuOpen || isFeatureGuideOpen;
-    if (!hasForegroundOverlay) {
-      setWebSnapshot(null);
-      void window.suyanApi.setWebAssistantVisibility(true);
-      return;
-    }
-
-    // 原生 WebContentsView 永远盖在 DOM 之上，目录、左侧导入菜单和功能引导都无法直接盖住网页。
-    // 先截一帧网页画面，确认截图成功后再隐藏原生视图，确保前景内容下仍能看到原网页。
-    let cancelled = false;
-    let captured = false;
-    const customUrl = platform === CUSTOM_PLATFORM ? committedCustomUrl : null;
-    void window.suyanApi
-      .captureWebAssistant(platform, customUrl)
-      .then((result) => {
-        if (cancelled || !result.ok) {
-          return;
-        }
-        captured = true;
-        setWebSnapshot(result.data.dataUrl);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        // 引导必须保证弹窗可见；即使极少数情况下截图失败，也不能让原生网页继续盖住引导。
-        if (!cancelled && (captured || isFeatureGuideOpen)) {
-          void window.suyanApi.setWebAssistantVisibility(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [committedCustomUrl, isDirectoryOpen, isFeatureGuideOpen, isImportMenuOpen, platform]);
 
   useLayoutEffect(() => {
     if (!isDirectoryOpen) return;

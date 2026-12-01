@@ -20,7 +20,7 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [updatePreferences, setUpdatePreferences] = useState<AppUpdatePreferences | null>(null);
-  const [isRestoringUpdateChecks, setIsRestoringUpdateChecks] = useState(false);
+  const [isRestoringVersionReminder, setIsRestoringVersionReminder] = useState(false);
   const displayedVersion = updateCheckResult?.currentVersion ?? appVersion;
   const updateStatusClassName =
     updateCheckResult?.status === "update_available"
@@ -72,12 +72,12 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
     }
   };
 
-  const handleRestoreUpdateChecks = async () => {
-    if (isRestoringUpdateChecks) {
+  const handleRestoreVersionReminder = async () => {
+    if (isRestoringVersionReminder) {
       return;
     }
 
-    setIsRestoringUpdateChecks(true);
+    setIsRestoringVersionReminder(true);
     try {
       const current = updatePreferences ?? { automaticCheck: true, ignoredVersion: null };
       const result = await window.suyanApi.saveAppUpdatePreferences({
@@ -87,14 +87,14 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
       });
       if (result.ok) {
         setUpdatePreferences(result.data);
-        setUpdateStatus(t("已恢复自动检查更新。"));
+        setUpdateStatus(t("已恢复此版本的更新提醒。"));
       } else {
         setUpdateStatus(result.error.message);
       }
     } catch {
       setUpdateStatus(t("恢复自动检查失败，请稍后重试。"));
     } finally {
-      setIsRestoringUpdateChecks(false);
+      setIsRestoringVersionReminder(false);
     }
   };
 
@@ -202,16 +202,16 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
           {updateStatus ? (
             <p className={`text-center text-sm leading-6 ${updateStatusClassName}`}>{updateStatus}</p>
           ) : null}
-          {updatePreferences && !updatePreferences.automaticCheck ? (
+          {updatePreferences?.ignoredVersion ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-panel px-3 py-2">
-              <span className="text-xs text-muted">{t("自动检查更新已关闭")}</span>
+              <span className="text-xs text-muted">{t("已忽略 v{version}，后续版本仍会提醒。", { version: updatePreferences.ignoredVersion })}</span>
               <Button
                 className="min-h-8 px-2.5 py-1.5 text-xs"
-                disabled={isRestoringUpdateChecks}
-                onClick={() => void handleRestoreUpdateChecks()}
+                disabled={isRestoringVersionReminder}
+                onClick={() => void handleRestoreVersionReminder()}
                 variant="ghost"
               >
-                {isRestoringUpdateChecks ? t("恢复中...") : t("恢复自动检查")}
+                {isRestoringVersionReminder ? t("恢复中...") : t("恢复此版本提醒")}
               </Button>
             </div>
           ) : null}

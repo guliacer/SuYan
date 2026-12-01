@@ -13,7 +13,7 @@ export type FeatureGuideDefinition = {
   steps: readonly FeatureGuideStep[];
 };
 
-export type FeatureGuideId = SidebarEntryId | "promptCard" | "promptCardMasonry" | "promptDetail" | "canvasResult" | "visualLife";
+export type FeatureGuideId = SidebarEntryId | "promptCard" | "promptCardMasonry" | "promptDetail" | "canvasResult" | "visualLife" | "voiceInput" | "todoVoice" | "voiceSettings" | "mediaViewer";
 
 /**
  * Feature tours are intentionally bound to controls instead of page roots.
@@ -68,6 +68,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
       { title: "添加参考图", description: "点击提示词工具栏中的图片加号，可以从本地文件或剪贴板添加参考图；添加后可在提示词区域预览和管理。视频素材不提供此入口。", target: '[data-feature-guide="prompt-detail-reference-image"], [data-feature-guide="prompt-detail-prompt-actions"]' },
       { title: "使用提示词工具栏", description: "提示词标题右侧可以切换中文或英文版本、翻译、编辑、撤销修改、AI 优化提示词和进行图像反推；部分按钮会根据当前素材状态启用或禁用。", target: '[data-feature-guide="prompt-detail-prompt-actions"]' },
       { title: "查看和处理提示词", description: "这里可以查看正向提示词与负向提示词，编辑内容并管理参考图；分析结果出现后，还可以查看模型、参数和标签等结构化信息。", target: '[data-feature-guide="prompt-detail-prompt"]' },
+      { title: "投稿当前效果图", description: "登录后使用投稿按钮，只发送当前效果图和编辑中的标题、提示词与负向提示词，不导出分享包；画廊接口与投稿资格开通后进入审核。", target: '[data-feature-guide="gallery-submission"]' },
       { title: "继续使用作品", description: "底部可以分享作品、复制提示词，或把提示词直接传送到创作画布；这些操作不会改变原始提示词内容。", target: '[data-feature-guide="prompt-detail-actions"]' },
     ],
   },
@@ -192,12 +193,11 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     ],
   },
   promptSites: {
-    title: "资源推荐",
-    intro: "集中浏览提示词、模型和创作工具站点，收藏后更容易再次找到。",
+    title: "素言画廊",
+    intro: "在应用内浏览素言画廊的公开作品与提示词；网页内容直接从线上画廊加载。",
     steps: [
-      { title: "按目录筛选资源", description: "推荐内容按提示词、模型和工具等类型分组；先切换目录，再根据站点标题和说明判断是否符合当前任务。", target: '[data-feature-guide="prompt-sites-catalog"]' },
-      { title: "收藏常用站点", description: "点击站点卡片上的星标即可置顶，之后优先显示在收藏区域；取消星标只改变排序，不会删除站点。", target: '[data-feature-guide="prompt-sites-star"]' },
-      { title: "预览、打开或复制网址", description: "有截图的站点可以先打开图片预览；确认后可直达站点，或复制网址到浏览器、网页助手继续使用。", target: '[data-feature-guide="prompt-sites-actions"]' },
+      { title: "浏览素言画廊", description: "画廊会在此处自动打开，可筛选并查看作品；切换其他模块再回来，会保留当前详情和滚动位置。“在素言中打开”导入成功后会切到素材浏览。", target: '[data-feature-guide="gallery-recommendations-view"]' },
+      { title: "刷新或在浏览器中打开", description: "页面未正常加载时可刷新；需要完整浏览器功能时，可在系统浏览器中打开同一画廊页面。", target: '[data-feature-guide="gallery-recommendations-actions"]' },
     ],
   },
   aiSettings: {
@@ -259,7 +259,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     intro: "账户引导同时覆盖登录、资料确认和多登录方式关联。授权后仍需确认资料，作品归属不会自动误切换。",
     steps: [
       { title: "选择自己的登录方式", description: "未登录时可用邮箱、Google、Linux.do、GitHub或设备验证码进入真实授权流程；密码在身份服务页面验证。", target: '[data-feature-guide="account-login-methods"], [data-feature-guide="account-profile"]' },
-      { title: "确认昵称与头像", description: "授权返回后可以选择当前资料、新账户资料或自定义昵称和头像，确认后才会切换或建立归属。", target: '[data-feature-guide="account-profile"], [data-feature-guide="account-login-methods"]' },
+      { title: "登录后自动返回", description: "在身份服务页面完成邮箱或第三方验证后，回调会自动建立登录态；昵称与头像沿用统一账号资料，之后可在账号资料页修改。", target: '[data-feature-guide="account-profile"], [data-feature-guide="account-login-methods"]' },
       { title: "关联多个登录方式", description: "已登录后在已绑定账号区域关联新的方式；关联只增加入口，不会替换当前账户，也不会把作品转给其他用户。", target: '[data-feature-guide="account-identities"], [data-feature-guide="account-login-methods"]' },
     ],
   },
@@ -280,5 +280,79 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
       { title: "查看功能与重新引导", description: "功能区可以展开版本能力摘要，也可以随时重新查看完整的页面功能引导。", target: '[data-feature-guide="about-features"]' },
       { title: "检查更新并备份", description: "检查更新后如有新版本，升级前先打开 data 数据目录并复制备份，再进行升级。", target: '[data-feature-guide="about-update"]' },
     ],
+  },
+  "voiceInput": {
+    "title": "灵感语音输入",
+    "intro": "这次新增的语音输入可以直接把口述内容写入灵感，也支持其他软件中的当前输入框。",
+    "steps": [
+      {
+        "title": "打开灵感输入框",
+        "description": "点击新建灵感，或打开一张已有灵感卡片进行编辑。语音按钮在编辑区内，不需要另开录音软件。",
+        "target": "[data-feature-guide=\"prompt-ideas-actions\"]"
+      },
+      {
+        "title": "用语音写入灵感",
+        "description": "点击输入框旁的麦克风开始或结束录音，也可以使用模块管理中配置的全局快捷键。结束后，识别文本会插入当前光标位置。",
+        "target": "[data-feature-guide=\"prompt-voice-input\"], [data-feature-guide=\"prompt-ideas-actions\"]"
+      },
+      {
+        "title": "查看录音与转换反馈",
+        "description": "录音时可查看音波和底部状态弹窗；结束后等待“正在转换文本”完成。录音失败或模型缺失时按提示处理，再重试；已有内容不会因此清空。",
+        "target": "[data-feature-guide=\"prompt-voice-input\"], [data-feature-guide=\"prompt-ideas-actions\"]"
+      }
+    ]
+  },
+  "todoVoice": {
+    "title": "待办语音输入",
+    "intro": "口述事项可以先写入快速记录框，检查文字后再创建任务；全局快捷键与灵感输入保持一致。",
+    "steps": [
+      {
+        "title": "用语音快速记录事项",
+        "description": "点击麦克风开始录音，再次点击结束并转换文本。确认快速记录框中的内容后，点击“记下来”创建任务。",
+        "target": "[data-feature-guide=\"todo-voice-input\"]"
+      },
+      {
+        "title": "在其他软件继续使用",
+        "description": "同一个全局快捷键也可以在其他软件的输入框中使用。录音结束后等待转换，识别文本将写入当前输入位置；快捷键和模型在系统设置的模块管理中配置。",
+        "target": "[data-feature-guide=\"todo-voice-input\"]"
+      }
+    ]
+  },
+  "voiceSettings": {
+    "title": "语音模型与快捷键",
+    "intro": "这里集中管理本地语音模型和全局快捷键。未安装模型时先完成安装，再开始录音。",
+    "steps": [
+      {
+        "title": "选择本地语音模型",
+        "description": "查看每个模型的安装状态。已安装模型可以切换启用；识别在本地运行，不会把录音发送给在线 AI 服务。",
+        "target": "[data-feature-guide=\"asr-model-manager\"]"
+      },
+      {
+        "title": "安装或导入语音模型",
+        "description": "未安装模型可在线下载安装。也可以在“依赖下载与安装”区域打开夸克或百度网盘，离线导入组件，或把模型文件夹放入语音目录后点击“扫描并安装”；下载入口与放置位置都在同一区域。",
+        "target": "[data-feature-guide=\"dependency-manual-setup\"], [data-feature-guide=\"asr-model-import\"], [data-feature-guide=\"asr-model-manager\"]"
+      },
+      {
+        "title": "配置全局快捷键",
+        "description": "点击快捷键输入区，再按下希望使用的组合键并保存。保存后灵感、待办和其他软件共用这一快捷键；冲突或保存失败时按提示重新设置。",
+        "target": "[data-feature-guide=\"asr-shortcut-settings\"]"
+      }
+    ]
+  },
+  "mediaViewer": {
+    "title": "素材查看器新功能",
+    "intro": "这次完善了工具栏的实际交互和面板状态记忆，处理完作品后可继续原来的浏览位置。",
+    "steps": [
+      {
+        "title": "查看与切换效果图",
+        "description": "这里显示同组效果图。原始效果图保持第一张，后续图片依次追加；点击图片可以进一步查看细节。",
+        "target": "[data-feature-guide=\"prompt-detail-media\"]"
+      },
+      {
+        "title": "使用查看器工具栏",
+        "description": "使用复制图片、查看、编辑和处理入口继续操作。查看面板的状态会保留，返回素材目录后恢复原来的网格浏览位置。",
+        "target": "[data-feature-guide=\"prompt-detail-media-actions\"]"
+      }
+    ]
   },
 };

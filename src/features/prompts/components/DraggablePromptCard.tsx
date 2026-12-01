@@ -16,7 +16,7 @@ export function DraggablePromptCard({ disabled = false, entry, ...props }: Props
   }, [entry.cardWidth, entry.id]);
 
   return (
-    <div ref={sortable.setNodeRef} className="max-w-full shrink-0" style={{ width: `${liveWidth}px`, maxWidth: "100%", transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition, opacity: sortable.isDragging ? 0.45 : 1 }}>
+    <div ref={sortable.setNodeRef} data-created-item-id={entry.id} className="max-w-full shrink-0" style={{ width: `${liveWidth}px`, maxWidth: "100%", transform: CSS.Transform.toString(sortable.transform), transition: sortable.transition, opacity: sortable.isDragging ? 0.45 : 1 }}>
       <PromptCard {...props} entry={entry} onSizeChange={(size) => setLiveWidth(size.width)} dragHandleProps={disabled ? undefined : { ...sortable.attributes, ...sortable.listeners }} />
     </div>
   );

@@ -34,10 +34,6 @@ import {
   Inbox,
   LoaderCircle,
   MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
   Settings2,
   SlidersHorizontal,
   Sparkles,
@@ -50,6 +46,7 @@ import { MarqueeText } from "@/components/ui/MarqueeText";
 import { Button } from "@/components/ui/Button";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { IconTooltipButton } from "@/components/ui/IconTooltipButton";
+import { SidebarPanelIcon } from "@/components/ui/SidebarPanelIcon";
 import { useLocale } from "@/components/LocaleProvider";
 import { CanvasArtworkReveal, CanvasMotionBackdrop, canvasRevealDurationMs } from "./CanvasBackdrop";
 import type {
@@ -1329,7 +1326,7 @@ export function CanvasView({
             aria-controls="canvas-creation-panel"
             aria-expanded={!isCreationPanelCollapsed}
             data-feature-guide="canvas-creation-panel-toggle"
-            icon={isCreationPanelCollapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+            icon={<SidebarPanelIcon side="left" />}
             label={isCreationPanelCollapsed ? t("展开创作侧栏") : t("收起创作侧栏")}
             onClick={toggleCreationPanel}
             tooltipAlign={isCreationPanelCollapsed ? "start" : "end"}
@@ -1339,7 +1336,7 @@ export function CanvasView({
             aria-controls="canvas-results-panel"
             aria-expanded={!isResultsPanelHidden}
             data-feature-guide="canvas-results-panel-toggle"
-            icon={isResultsPanelHidden ? <PanelRightOpen size={18} /> : <PanelRightClose size={18} />}
+            icon={<SidebarPanelIcon side="right" />}
             label={isResultsPanelHidden ? t("显示作品展示区") : t("隐藏作品展示区")}
             onClick={() => onDraftChange({ resultsPanelHidden: !isResultsPanelHidden })}
             tooltipAlign={isCreationPanelCollapsed ? "start" : "end"}
@@ -2985,7 +2982,7 @@ function CanvasEmptyStage() {
   const { t } = useLocale();
   return (
     <CanvasMotionBackdrop mode="empty" className="flex min-h-0 flex-1 px-6 py-8 text-center">
-      <div className="canvas-empty-content flex flex-1 flex-col items-center justify-end gap-2">
+      <div className="canvas-empty-content z-10 flex flex-1 flex-col items-center justify-start gap-2 pt-16">
         <h3 className="font-medium text-foreground">{t("等待灵感生成")}</h3>
         <p className="max-w-60 text-xs leading-6 text-muted">{t("从一个想法开始，创作核心会在这里苏醒。")}</p>
       </div>
@@ -3043,9 +3040,9 @@ function CanvasGeneratingStage({
       <div className="canvas-generating-content canvas-generating-stage relative flex min-h-0 w-full flex-1 flex-col">
         <div className="canvas-generating-core-space min-h-0 flex-1" aria-hidden="true" />
         <div className="canvas-status-dock flex shrink-0 justify-center">
-          <div className="canvas-status-card canvas-status-card--below-core z-10 flex w-full max-w-sm flex-col items-center gap-2 px-2 py-4 text-center">
+          <div className="canvas-status-card canvas-status-card--below-core z-10 flex w-full max-w-sm flex-col items-center gap-1 px-2 py-2 text-center">
             <h3 className="canvas-status-title text-lg font-medium tracking-wide" role="status">{t("灵感汇集ing")}</h3>
-            <p className={`canvas-waiting-message min-h-12 text-sm leading-6 text-muted ${isMessageLeaving ? "canvas-waiting-message--leaving" : ""}`}>{message}</p>
+            <p className={`canvas-waiting-message min-h-6 text-sm leading-6 text-muted ${isMessageLeaving ? "canvas-waiting-message--leaving" : ""}`}>{message}</p>
           </div>
         </div>
       </div>
@@ -3232,25 +3229,31 @@ function CanvasResultCard({
         className="canvas-artwork relative flex min-h-0 flex-1 items-center justify-center bg-transparent p-3"
         style={dimensions ? { "--canvas-artwork-ratio": dimensions.width / dimensions.height } as CSSProperties : undefined}
       >
-        {result.mediaType === "video" ? (
-          <video
-            aria-label={t("生成视频 {index}", { index: index + 1 })}
-            className="canvas-artwork-media rounded-2xl object-contain"
-            onLoadedMetadata={(event) => setMediaSize({ source: result.dataUrl, width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })}
-            controls
-            loop
-            muted
-            playsInline
-            src={result.dataUrl}
-          />
-        ) : (
-          <img
-            alt={t("生成结果 {index}", { index: index + 1 })}
-            className="canvas-artwork-media rounded-2xl object-contain"
-            onLoad={(event) => setMediaSize({ source: result.dataUrl, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-            src={result.dataUrl}
-          />
-        )}
+        <div className="canvas-artwork-frame" data-media-kind={result.mediaType}>
+          <div className="canvas-artwork-hangers" aria-hidden="true"><i /><i /></div>
+          <div className="canvas-artwork-lighting" aria-hidden="true"><i /><i /></div>
+          <div className="canvas-artwork-mat">
+            {result.mediaType === "video" ? (
+              <video
+                aria-label={t("生成视频 {index}", { index: index + 1 })}
+                className="canvas-artwork-media object-contain"
+                onLoadedMetadata={(event) => setMediaSize({ source: result.dataUrl, width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })}
+                controls
+                loop
+                muted
+                playsInline
+                src={result.dataUrl}
+              />
+            ) : (
+              <img
+                alt={t("生成结果 {index}", { index: index + 1 })}
+                className="canvas-artwork-media object-contain"
+                onLoad={(event) => setMediaSize({ source: result.dataUrl, width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+                src={result.dataUrl}
+              />
+            )}
+          </div>
+        </div>
         {dimensions && revealRequestedFor === result.dataUrl ? (
           <CanvasArtworkReveal key={result.dataUrl} image={result.mediaType !== "video"} onActiveChange={onRevealChange} />
         ) : null}
@@ -3419,53 +3422,65 @@ function CanvasFullscreenPreview({
         className="absolute inset-0 z-0 flex items-center justify-center p-4"
         onClick={(event) => event.stopPropagation()}
       >
-        {total > 1 ? (
-          <>
-            <div className="canvas-fullscreen-nav-zone canvas-fullscreen-nav-zone--prev absolute inset-y-0 left-0 z-10 flex w-[24%] items-center justify-start pl-3">
-              <button
-                aria-label={t("上一张")}
-                className="inline-flex size-10 items-center justify-center rounded-full border border-border/60 bg-panel/45 text-foreground/85 shadow-lg backdrop-blur transition hover:bg-panel/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                data-feature-guide="canvas-fullscreen-navigation"
-                onClick={onPrev}
-                type="button"
-              >
-                <ChevronLeft size={20} />
-              </button>
+        <div
+          className="canvas-fullscreen-artwork absolute inset-0 flex items-center justify-center px-16 py-14"
+          style={naturalSize ? { "--canvas-artwork-ratio": naturalSize.width / naturalSize.height } as CSSProperties : undefined}
+        >
+          {total > 1 ? (
+            <>
+              <div className="canvas-fullscreen-nav-zone canvas-fullscreen-nav-zone--prev absolute inset-y-0 left-0 z-10 flex w-[24%] items-center justify-start pl-3">
+                <button
+                  aria-label={t("上一张")}
+                  className="inline-flex size-10 items-center justify-center rounded-full border border-border/60 bg-panel/45 text-foreground/85 shadow-lg backdrop-blur transition hover:bg-panel/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  data-feature-guide="canvas-fullscreen-navigation"
+                  onClick={onPrev}
+                  type="button"
+                >
+                  <ChevronLeft size={20} />
+                </button>
+              </div>
+              <div className="canvas-fullscreen-nav-zone canvas-fullscreen-nav-zone--next absolute inset-y-0 right-0 z-10 flex w-[24%] items-center justify-end pr-16">
+                <button
+                  aria-label={t("下一张")}
+                  className="inline-flex size-10 items-center justify-center rounded-full border border-border/60 bg-panel/45 text-foreground/85 shadow-lg backdrop-blur transition hover:bg-panel/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                  data-feature-guide="canvas-fullscreen-navigation"
+                  onClick={onNext}
+                  type="button"
+                >
+                  <ChevronRight size={20} />
+                </button>
+              </div>
+            </>
+          ) : null}
+          <div className="canvas-artwork-frame" data-media-kind={result.mediaType}>
+            <div className="canvas-artwork-hangers" aria-hidden="true"><i /><i /></div>
+            <div className="canvas-artwork-lighting" aria-hidden="true"><i /><i /></div>
+            <div className="canvas-artwork-mat">
+              {result.mediaType === "video" ? (
+                <video
+                  aria-label={t("生成视频 {index}", { index: index + 1 })}
+                  className="canvas-artwork-media"
+                  data-feature-guide="canvas-fullscreen-media"
+                  onLoadedMetadata={(event) => setNaturalSize({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })}
+                  autoPlay
+                  controls
+                  loop
+                  muted
+                  playsInline
+                  src={result.dataUrl}
+                />
+              ) : (
+                <img
+                  alt={t("生成结果 {index}", { index: index + 1 })}
+                  className="canvas-artwork-media"
+                  data-feature-guide="canvas-fullscreen-media"
+                  onLoad={(event) => setNaturalSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
+                  src={result.dataUrl}
+                />
+              )}
             </div>
-            <div className="canvas-fullscreen-nav-zone canvas-fullscreen-nav-zone--next absolute inset-y-0 right-0 z-10 flex w-[24%] items-center justify-end pr-16">
-              <button
-                aria-label={t("下一张")}
-                className="inline-flex size-10 items-center justify-center rounded-full border border-border/60 bg-panel/45 text-foreground/85 shadow-lg backdrop-blur transition hover:bg-panel/60 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-                data-feature-guide="canvas-fullscreen-navigation"
-                onClick={onNext}
-                type="button"
-              >
-                <ChevronRight size={20} />
-              </button>
-            </div>
-          </>
-        ) : null}
-        {result.mediaType === "video" ? (
-          <video
-            aria-label={t("生成视频 {index}", { index: index + 1 })}
-            className="block h-auto w-auto max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-            data-feature-guide="canvas-fullscreen-media"
-            autoPlay
-            controls
-            loop
-            muted
-            playsInline
-            src={result.dataUrl}
-          />
-        ) : (
-          <img
-            alt={t("生成结果 {index}", { index: index + 1 })}
-            className="block h-auto w-auto max-h-full max-w-full rounded-lg object-contain shadow-2xl"
-            data-feature-guide="canvas-fullscreen-media"
-            onLoad={(event) => setNaturalSize({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })}
-            src={result.dataUrl}
-          />
-        )}
+          </div>
+        </div>
       </div>
 
       {/* 提示词卡片叠在大图之上，不影响大图布局。 */}

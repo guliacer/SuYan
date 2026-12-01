@@ -1,9 +1,10 @@
 import { previewTagOrganization, applyTagOrganization, undoTagOrganization } from "../library/tagOrganizationStore";
-import { BrowserWindow, clipboard, ipcMain } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { dialog } from "../app/fileDialogs";
 import { readTodoCalendar, updateTodoCalendar, getTodoHolidayYear } from "../library/todoCalendarStore";
 import type { TodoCalendarChange } from "../../../src/types/todoCalendar";
 import fs from "node:fs/promises";
+import path from "node:path";
 import type {
   AiAnalyzePromptPayload,
   AiImageGenerationPayload,
@@ -30,17 +31,39 @@ import type {
   PromptCategoryDeleteInput, PromptCategoryInput, PromptCategoryUpdate, PromptClipboardCreateInput,
   PromptCopyInput, PromptInput, PromptReorderInput, PromptUpdate,
 } from "../../../src/features/prompts/types";
+import type { VoiceInputShortcutPreferences } from "../../../src/types/suyanApi";
 import type { CreateTodoProjectInput, CreateTodoTaskInput, CreateTodoWidgetInput, TodoLibraryReplaceInput, UpdateTodoProjectInput, UpdateTodoTaskInput, UpdateTodoWidgetInput } from "../../../src/features/prompts/types";
 import type {
   AccountOAuthProfileSelection,
   AccountProfileUpdateInput,
 } from "../../../src/features/account/types/account";
 import { IpcChannelName, ipcChannels } from "../../shared/ipcChannels";
+import {
+  ASR_MODEL_DEFINITIONS,
+  ASR_MODEL_IDS,
+  isAsrModelId,
+  type AsrModelId,
+} from "../modules/asr/asrModelCatalog";
+import {
+  installAsrModelFromArtifacts,
+  installAsrModelFromNetwork,
+  isAsrModelInstalled,
+  removeAsrModel,
+} from "../modules/asr/asrInstaller";
+import {
+  readSelectedAsrModel,
+  saveSelectedAsrModel,
+} from "../modules/asr/asrSettingsStore";
+import { ensureAsrDropboxDir, getAsrDropboxDir, scanAsrDropbox } from "../modules/asr/asrDropbox";
+import { findInstalledAsrModelDir, resolveAsrComponentRoots } from "../modules/asr/asrPaths";
+import { transcribeWithLocalAsrModel } from "../modules/asr/asrRuntime";
 import { generateWithWorkAuthor, syncWorksToAccount } from "../library/workAttribution";
+import { submitCurrentLibraryItemToGallery } from "../gallery/galleryApiClient";
 import { openExternalUrl } from "../app/externalUrl";
 import { openAppDataDirectory } from "../app/dataDirectory";
 import { checkForAppUpdates } from "../app/updateChecker";
 import { readAppUpdatePreferences, writeAppUpdatePreferences } from "../app/updatePreferences";
+import { readRecommendationPreferences, writeRecommendationPreferences } from "../library/recommendationPreferencesStore";
 import {
   readAppAccelerationStatus,
   writeAppAccelerationSettings,
@@ -148,6 +171,7 @@ import {
 } from "../library/externalLibraryWatcher";
 import { downloadRemoteMaterialForItem } from "../library/remoteMaterialDownload";
 import { readLibraryViewSettings, writeLibraryViewSettings } from "../library/viewSettingsStore";
+import { readVoiceInputShortcutPreferences, saveVoiceInputShortcutPreferences } from "../app/voiceInputShortcutSettings";
 import { chooseThemeBackgroundImage, removeThemeBackgroundImage } from "../library/themeBackgroundStore";
 import {
   copyPrompt,
@@ -301,6 +325,12 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(ipcChannels.appUpdatePreferencesSave, (_event, preferences: unknown) =>
     handleResult("app:update-preferences-save", () => writeAppUpdatePreferences(preferences)),
   );
+  ipcMain.handle(ipcChannels.recommendationPreferencesRead, () =>
+    handleResult("recommendations:preferences-read", () => readRecommendationPreferences()),
+  );
+  ipcMain.handle(ipcChannels.recommendationPreferencesSave, (_event, preferences: unknown) =>
+    handleResult("recommendations:preferences-save", () => writeRecommendationPreferences(preferences)),
+  );
   ipcMain.handle(ipcChannels.appAccelerationStatusRead, () =>
     handleResult("app:acceleration-status-read", async () => readAppAccelerationStatus()),
   );
@@ -447,6 +477,12 @@ export function registerIpcHandlers(): void {
   );
   ipcMain.handle(ipcChannels.libraryViewSettingsSave, (_event, settings: LibraryViewSettings) =>
     handleResult("library:view-settings-save", () => writeLibraryViewSettings(settings)),
+  );
+  ipcMain.handle(ipcChannels.voiceInputShortcutSettingsRead, () =>
+    handleResult("voice-input:shortcut-settings-read", () => readVoiceInputShortcutPreferences()),
+  );
+  ipcMain.handle(ipcChannels.voiceInputShortcutSettingsSave, (_event, preferences: VoiceInputShortcutPreferences) =>
+    handleResult("voice-input:shortcut-settings-save", () => saveVoiceInputShortcutPreferences(preferences)),
   );
   ipcMain.handle(ipcChannels.themeBackgroundChoose, (event) =>
     handleResult("theme-background:choose", () => chooseThemeBackgroundImage(BrowserWindow.fromWebContents(event.sender))),
@@ -721,6 +757,9 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(ipcChannels.videoReferenceImageImportUrl, (_event, itemId: string, url: string) =>
     handleResult("video:reference-image-import-url", () => importReferenceImageFromUrlForItem(itemId, url)),
   );
+  ipcMain.handle(ipcChannels.gallerySubmit, (_event, input: unknown) =>
+    handleResult(ipcChannels.gallerySubmit, () => submitCurrentLibraryItemToGallery(input)),
+  );
   ipcMain.handle(ipcChannels.archiveExportZip, (event, itemIds: string[], authorChoice?: "keep" | "associate") =>
     handleResult("archive:export-zip", () => runExportTask(event.sender, "导出提示词分享包", () => exportLibraryZip(itemIds, authorChoice))),
   );
@@ -841,9 +880,9 @@ export function registerIpcHandlers(): void {
       ),
     ),
   );
-  ipcMain.handle(ipcChannels.webAssistantVisibility, (event, visible: unknown) =>
+  ipcMain.handle(ipcChannels.webAssistantVisibility, (event, visible: unknown, scope?: unknown) =>
     handleResult("web-assistant:visibility", () =>
-      Promise.resolve(setWebAssistantVisibility(requireOwnerWindow(event), visible === true)),
+      Promise.resolve(setWebAssistantVisibility(requireOwnerWindow(event), visible === true, scope === "application" ? "application" : "content")),
     ),
   );
   ipcMain.handle(ipcChannels.webAssistantCapture, (event, platform?: unknown, customUrl?: unknown) =>
@@ -857,9 +896,9 @@ export function registerIpcHandlers(): void {
       ),
     ),
   );
-  ipcMain.handle(ipcChannels.webAssistantHide, (event, platform?: unknown) =>
+  ipcMain.handle(ipcChannels.webAssistantHide, (event, platform?: unknown, customUrl?: unknown) =>
     handleResult("web-assistant:hide", () =>
-      Promise.resolve(hideWebAssistant(requireOwnerWindow(event), normalizeWebAssistantPlatform(platform))),
+      Promise.resolve(hideWebAssistant(requireOwnerWindow(event), normalizeWebAssistantPlatform(platform), normalizeWebAssistantCustomUrl(customUrl))),
     ),
   );
   ipcMain.handle(ipcChannels.webAssistantDispose, (event) =>
@@ -1080,6 +1119,123 @@ export function registerIpcHandlers(): void {
     handleResult("component:ffmpeg-remove", () => removeFfmpegComponent()),
   );
 
+  ipcMain.handle(ipcChannels.asrModels, () =>
+    handleResult("asr:models", async () => {
+      const userDataDir = app.getPath("userData");
+      // 先扫一遍收件目录：用户把模型丢进 model-dropbox/asr 就自动装好，不用再点任何按钮。
+      await scanAsrDropbox(userDataDir).catch(() => undefined);
+      const selected = await readSelectedAsrModel(userDataDir);
+      const models = await Promise.all(
+        ASR_MODEL_IDS.map(async (id) => ({
+          id,
+          label: ASR_MODEL_DEFINITIONS[id].label,
+          detail: ASR_MODEL_DEFINITIONS[id].detail,
+          approxBytes: ASR_MODEL_DEFINITIONS[id].approxBytes,
+          installed: await isAsrModelInstalled(userDataDir, id),
+          // 实际命中的目录（便携版与安装版可能不同），方便用户在界面上看到该放哪里。
+          installedDir: await findInstalledAsrModelDir(userDataDir, id),
+        })),
+      );
+      return {
+        selected,
+        models,
+        paths: {
+          dropboxDir: getAsrDropboxDir(userDataDir),
+          componentsDirs: resolveAsrComponentRoots(userDataDir),
+        },
+      };
+    }),
+  );
+
+  ipcMain.handle(ipcChannels.asrOpenDropbox, () =>
+    handleResult("asr:open-dropbox", async () => {
+      const dir = getAsrDropboxDir(app.getPath("userData"));
+      await ensureAsrDropboxDir(dir);
+      await shell.openPath(dir);
+      return { path: dir };
+    }),
+  );
+
+  ipcMain.handle(ipcChannels.asrSelectModel, (_event, modelId: unknown) =>
+    handleResult("asr:select-model", async () => {
+      if (!isAsrModelId(modelId)) {
+        throw new Error("无效的语音模型。");
+      }
+      await saveSelectedAsrModel(app.getPath("userData"), modelId);
+      return { modelId };
+    }),
+  );
+
+  ipcMain.handle(ipcChannels.asrInstallModel, (event, modelId: unknown) =>
+    handleResult("asr:install-model", async () => {
+      if (!isAsrModelId(modelId)) {
+        throw new Error("无效的语音模型。");
+      }
+      await installAsrModelFromNetwork(app.getPath("userData"), modelId, (progress) => {
+        event.sender.send(ipcChannels.asrInstallProgress, progress);
+      });
+      return { installed: true };
+    }),
+  );
+
+  ipcMain.handle(ipcChannels.asrImportModel, async (event, modelId: unknown) =>
+    handleResult("asr:import-model", async () => {
+      if (!isAsrModelId(modelId)) {
+        throw new Error("无效的语音模型。");
+      }
+      const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+      const picked = await dialog.showOpenDialog(owner as BrowserWindow, {
+        title: "选择语音模型离线包（manifest.json、manifest.json.sig 和 .zip）",
+        properties: ["openFile", "multiSelections"],
+        filters: [
+          { name: "语音模型离线包", extensions: ["json", "sig", "zip"] },
+          { name: "全部文件", extensions: ["*"] },
+        ],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { canceled: true };
+      }
+      await installAsrModelFromArtifacts(app.getPath("userData"), modelId, picked.filePaths, (progress) => {
+        event.sender.send(ipcChannels.asrInstallProgress, progress);
+      });
+      return { canceled: false };
+    }),
+  );
+
+  ipcMain.handle(ipcChannels.asrRemoveModel, (_event, modelId: unknown) =>
+    handleResult("asr:remove-model", async () => {
+      if (!isAsrModelId(modelId)) {
+        throw new Error("无效的语音模型。");
+      }
+      await removeAsrModel(app.getPath("userData"), modelId);
+      return { removed: true };
+    }),
+  );
+
+  ipcMain.handle(ipcChannels.asrTranscribe, (_event, payload: unknown) =>
+    handleResult("asr:transcribe", async () => {
+      const input = payload as { modelId?: unknown; wav?: unknown } | null;
+      const modelId = isAsrModelId(input?.modelId) ? input.modelId : await readSelectedAsrModel(app.getPath("userData"));
+      if (!input?.wav) {
+        throw new Error("没有收到录音数据。");
+      }
+      const bytes = input.wav instanceof Uint8Array
+        ? input.wav
+        : new Uint8Array(input.wav as ArrayBuffer);
+      const tempPath = path.join(
+        app.getPath("temp"),
+        `suyan-asr-${Date.now()}-${Math.random().toString(36).slice(2)}.wav`,
+      );
+      await fs.writeFile(tempPath, bytes);
+      try {
+        const text = await transcribeWithLocalAsrModel(app.getPath("userData"), modelId, tempPath);
+        return { text };
+      } finally {
+        await fs.rm(tempPath, { force: true });
+      }
+    }),
+  );
+
   ipcMain.handle(ipcChannels.logExport, (event, options?: unknown) =>
     handleResult("log:export", () => runExportTask(event.sender, "导出应用日志", () => exportLogs(normalizeLogExportOptions(options)))),
   );
@@ -1280,7 +1436,7 @@ function normalizeWebAssistantPrepareInput(input: unknown): WebAssistantPrepareI
     throw new AppError("WEB_ASSISTANT_PREPARE_INVALID", "网页助手平台不支持。");
   }
   const customUrl = typeof record.customUrl === "string" ? record.customUrl : null;
-  return { platform, customUrl: customUrl || null, reload: record.reload === true };
+  return { platform, customUrl: customUrl || null, reload: record.reload === true, preserveSession: record.preserveSession === true };
 }
 
 function logSlowIpc(channel: string, startedAt: number, ok: boolean): void {

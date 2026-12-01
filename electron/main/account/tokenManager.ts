@@ -14,6 +14,7 @@ export class TokenManager {
 
   setPayload(payload: AccountTokenPayload | null): void {
     this.sessionGeneration += 1;
+    this.refreshInFlight = null;
     this.payload = payload;
   }
 
@@ -23,6 +24,7 @@ export class TokenManager {
 
   clear(): void {
     this.sessionGeneration += 1;
+    this.refreshInFlight = null;
     this.payload = null;
   }
 
@@ -35,16 +37,25 @@ export class TokenManager {
    * 刷新一次并缓存结果，并发调用共享同一个刷新 Promise。
    */
   refreshIfNeeded(refresher: () => Promise<AccountTokenPayload>): Promise<AccountTokenPayload> {
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
+    }
+
     if (!this.isExpired() && this.payload) {
       return Promise.resolve(this.payload);
     }
 
+    return this.refreshNow(refresher);
+  }
+
+  /** Force a proactive refresh while sharing the same rotation-safe in-flight operation. */
+  refreshNow(refresher: () => Promise<AccountTokenPayload>): Promise<AccountTokenPayload> {
     if (this.refreshInFlight) {
       return this.refreshInFlight;
     }
 
     const generation = this.sessionGeneration;
-    this.refreshInFlight = refresher()
+    const pending = refresher()
       .then((payload) => {
         if (generation !== this.sessionGeneration) {
           throw new StaleTokenRefreshError();
@@ -53,10 +64,12 @@ export class TokenManager {
         return payload;
       })
       .finally(() => {
-        this.refreshInFlight = null;
+        if (this.refreshInFlight === pending) {
+          this.refreshInFlight = null;
+        }
       });
-
-    return this.refreshInFlight;
+    this.refreshInFlight = pending;
+    return pending;
   }
 }
 

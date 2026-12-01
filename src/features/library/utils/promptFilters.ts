@@ -11,6 +11,7 @@ import { prioritizeMissingMediaStatusItems } from "./externalMediaStatus";
 import { normalizeNsfwRating } from "./nsfwRating";
 import { isGenericPromptLabel, sanitizePromptTags } from "./promptAnalysis";
 import { normalizePromptType } from "./promptType";
+import { UNCATEGORIZED_CATEGORY_NAME } from "../types/category";
 
 export const allCategoriesValue = "all";
 export const allPromptTypesValue = "all";
@@ -314,6 +315,12 @@ function resolvePromptCategory(
   }
 
   return "未分类";
+}
+
+/** 卡片上只有真实分类才值得占用胶囊位置；“未分类”只是数据占位。 */
+export function isDisplayableCardCategory(category: string): boolean {
+  const label = category.trim();
+  return Boolean(label) && label !== UNCATEGORIZED_CATEGORY_NAME;
 }
 
 function deriveAuthorFromSourceUrl(sourceUrl: string | null): { name: string; url: string } | null {

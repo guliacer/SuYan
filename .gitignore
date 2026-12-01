@@ -46,6 +46,7 @@ Desktop.ini
 .trae/
 .codegraph/
 .codex/backups/
+.codex/snapshots/
 .codex/reverse-pixcall/
 .codex/config.toml
 .codex/*.md
@@ -61,6 +62,8 @@ Desktop.ini
 secrets/
 private/
 .secrets/
+# 签名后的发布组件包（FFmpeg / NSFW / 语音模型），体积大且含二进制，只走 Release/网盘。
+release-components/
 
 # The desktop OIDC client metadata is public by design; never put a secret here.
 !config/guli-identity.public.env
@@ -85,6 +88,7 @@ private/
 /.playwright-cli/
 /.freebuff/
 /.workbuddy/
+/.workbuddy-ai/
 /.omo/
 **/account.json
 **/session.json

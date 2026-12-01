@@ -25,13 +25,12 @@ type LoginDialogProps = {
 };
 
 /**
- * 邮箱在这里输入并作为 email_hint 传给统一授权页；密码仍由 Guli Identity
- * 页面承载，客户端不接触密码。第三方登录在系统默认浏览器中重新进入实际授权
- * 流程，回调返回的身份也必须在这里明确确认。
+ * 邮箱仅作为可选 email_hint 传给统一授权页，允许直接复用浏览器会话；
+ * 密码仍由 Guli Identity 页面承载。登录验证成功后直接保存会话，账号关联
+ * 才使用原有的明确确认流程。
  */
 export function LoginDialog({
   onClose,
-  onSwitchToRegister,
   forceReauthentication = false,
   initialEmail = "",
 }: LoginDialogProps) {
@@ -58,7 +57,9 @@ export function LoginDialog({
   const oauthBusy =
     isSubmitting || Boolean(oauthPendingProvider) || Boolean(oauthConfirmation);
   const isLinkConfirmation = oauthConfirmation?.purpose === "link";
-  const oauthOptions: AccountOAuthStartOptions = { prompt: "login" };
+  const oauthOptions: AccountOAuthStartOptions = forceReauthentication
+    ? { prompt: "select_account" }
+    : {};
 
   useEffect(() => {
     if (!oauthConfirmation) {
@@ -84,15 +85,15 @@ export function LoginDialog({
   function handleEmailSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     const emailHint = accountIdentifier.trim();
-    if (!emailHint) {
-      return;
-    }
-    void loginOAuth("email", { prompt: "login", emailHint });
+    void loginOAuth("email", {
+      ...(forceReauthentication ? { prompt: "select_account" } : {}),
+      ...(emailHint ? { emailHint } : {}),
+    });
   }
 
   function handleSwitchToRegister(): void {
     clearError();
-    onSwitchToRegister();
+    void loginOAuth("email", { prompt: "login", screenHint: "signup" });
   }
 
   return (
@@ -120,8 +121,8 @@ export function LoginDialog({
             <p className="text-sm font-semibold text-foreground">{t("选择登录方式")}</p>
             <p className="mt-1 text-xs leading-5 text-muted">
               {forceReauthentication
-                ? t("第三方登录会重新验证身份，再在系统默认浏览器中完成授权；若网站已有登录会话，请在第三方页面切换账户。")
-                : t("将在系统默认浏览器中完成真实身份验证，成功后自动回到素言。")}
+                ? t("切换账户时会先选择身份服务账户，再进入所选渠道；日常登录会复用已有登录会话。")
+                : t("将在系统默认浏览器中完成身份验证，成功后自动回到素言。")}
             </p>
           </div>
           <span className="shrink-0 rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted">
@@ -202,8 +203,8 @@ export function LoginDialog({
                 <p className="font-semibold text-foreground">{oauthDevice ? t("设备验证码登录") : t("浏览器授权页已打开")}</p>
                 <p className="mt-0.5 break-words text-muted">
                   {oauthDevice
-                    ? t("在浏览器输入下方验证码，选择自己的账号并允许授权。完成后请回到素言确认昵称与头像。")
-                    : t("请在系统默认浏览器的 {provider} 授权页中完成授权，再返回素言确认昵称与头像。若未自动返回，请点击浏览器中的「返回素言」。", { provider: ACCOUNT_LOGIN_PROVIDER_LABELS[oauthPendingProvider] })}
+                    ? t("在浏览器输入下方验证码，选择自己的账号并允许授权；完成后素言会自动登录。")
+                    : t("请在系统默认浏览器的 {provider} 授权页完成授权；成功后素言会自动登录。若未自动返回，请点击浏览器中的「返回素言」。", { provider: ACCOUNT_LOGIN_PROVIDER_LABELS[oauthPendingProvider] })}
                 </p>
               </div>
             </div>
@@ -235,7 +236,7 @@ export function LoginDialog({
               className="grid gap-2 text-xs font-medium text-muted"
               htmlFor="account-login-email"
             >
-              <span>{t("电子邮件地址")}</span>
+              <span>{t("电子邮件地址（选填）")}</span>
               <span className="relative block">
                 <Mail
                   className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-muted"
@@ -249,7 +250,6 @@ export function LoginDialog({
                   disabled={oauthBusy}
                   id="account-login-email"
                   placeholder={t("输入邮箱地址")}
-                  required
                   type="email"
                   value={accountIdentifier}
                   onChange={(event) => setAccountIdentifier(event.target.value)}

@@ -177,6 +177,26 @@ export function FeatureGuide({ guideId, onComplete, onStepChange }: FeatureGuide
       frame = window.requestAnimationFrame(updateTarget);
     };
 
+    // Editors and lazy views can mount after a visible fallback was measured.
+    // Promote the preferred control as soon as it appears, without a step reset.
+    // Ignore mutations inside our own overlay to avoid a measurement loop.
+    const isGuideOverlayNode = (node: Node) =>
+      node instanceof Element && Boolean(node.closest("[data-feature-guide-overlay]"));
+    const mutationObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver((mutations) => {
+      const hasRelevantMutation = mutations.some((mutation) => {
+        if (isGuideOverlayNode(mutation.target)) return false;
+        if (mutation.type !== "childList") return true;
+        return [...mutation.addedNodes, ...mutation.removedNodes].some((node) => !isGuideOverlayNode(node));
+      });
+      if (hasRelevantMutation) scheduleUpdate();
+    });
+    mutationObserver?.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class", "style", "hidden", "aria-hidden"],
+    });
+
     scheduleUpdate();
     window.addEventListener("resize", scheduleUpdate);
     window.addEventListener("scroll", scheduleUpdate, true);
@@ -186,6 +206,7 @@ export function FeatureGuide({ guideId, onComplete, onStepChange }: FeatureGuide
         window.clearTimeout(retryTimer);
       }
       resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
       window.removeEventListener("resize", scheduleUpdate);
       window.removeEventListener("scroll", scheduleUpdate, true);
     };

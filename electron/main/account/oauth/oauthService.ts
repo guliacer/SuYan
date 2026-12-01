@@ -56,6 +56,13 @@ export type OAuthAuthorizationWindowOpener = (authorizeUrl: string) => Promise<v
 
 export type OAuthLoginStartResult = AccountOAuthStartResult;
 
+type InternalOAuthStartOptions = {
+  screenHint?: "signup";
+  openAuthorizationWindow?: OAuthAuthorizationWindowOpener;
+  prompt?: AccountOAuthPrompt;
+  emailHint?: string;
+};
+let oauthFlowVersion = 0;
 let loginStartInFlight: Promise<OAuthLoginStartResult> | null = null;
 let activeDevice: { cancel: () => void } | null = null;
 let activeBrowserLink: { cancel: () => void } | null = null;
@@ -167,8 +174,9 @@ export async function startLogin(
   providerId: string,
   options?: {
     openAuthorizationWindow?: OAuthAuthorizationWindowOpener;
-    /** 授权提示模式；第三方登录默认强制重新进入真实授权流程。 */
+    /** Request account selection/reauthentication only when explicitly chosen by the user. */
     prompt?: AccountOAuthPrompt;
+    screenHint?: "signup";
     /** 非敏感的邮箱提示，由 Guli Identity 登录页决定是否采纳。 */
     emailHint?: string;
   },
@@ -197,11 +205,7 @@ async function startOAuth(
   providerId: string,
   purpose: AccountOAuthPurpose,
   expectedUid: string | undefined,
-  options?: {
-    openAuthorizationWindow?: OAuthAuthorizationWindowOpener;
-    prompt?: AccountOAuthPrompt;
-    emailHint?: string;
-  },
+  options?: InternalOAuthStartOptions,
 ): Promise<OAuthLoginStartResult> {
   if (!isOAuthProviderId(providerId)) {
     throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "不支持的登录渠道。");
@@ -221,7 +225,8 @@ async function startOAuth(
     );
   }
 
-  const operation = startLoginInternal(providerId, purpose, expectedUid, options);
+  const flowVersion = ++oauthFlowVersion;
+  const operation = startLoginInternal(providerId, purpose, expectedUid, flowVersion, options);
   loginStartInFlight = operation;
   try {
     return await operation;
@@ -236,12 +241,8 @@ async function startLoginInternal(
   providerId: AccountLoginProviderId,
   purpose: AccountOAuthPurpose,
   expectedUid: string | undefined,
-  options?: {
-    openAuthorizationWindow?: OAuthAuthorizationWindowOpener;
-    prompt?: AccountOAuthPrompt;
-    /** 非敏感的邮箱提示，由 Guli Identity 登录页决定是否采纳。 */
-    emailHint?: string;
-  },
+  flowVersion: number,
+  options?: InternalOAuthStartOptions,
 ): Promise<OAuthLoginStartResult> {
   const config = getGuliIdentityConfig();
   const codeVerifier = generateCodeVerifier();
@@ -254,6 +255,7 @@ async function startLoginInternal(
     loginProvider: providerId,
     purpose,
     ...(expectedUid ? { expectedUid } : {}),
+    flowVersion,
     state,
     nonce,
     codeVerifier,
@@ -262,8 +264,8 @@ async function startLoginInternal(
   });
 
   try {
-    // 选择渠道进入真实登录页；URL 构建器同时要求 consent，避免静默授权。
-    const prompt = options?.prompt ?? (providerId === "email" ? undefined : "login");
+    // Route the selected provider directly; routine sign-in reuses SSO, while explicit account switching may request selection.
+    const prompt = options?.prompt;
     const authorizeUrl = await buildGuliAuthorizationUrl({
       state,
       nonce,
@@ -271,7 +273,14 @@ async function startLoginInternal(
       loginProvider: providerId,
       ...(prompt ? { prompt } : {}),
       emailHint: options?.emailHint,
+      screenHint: options?.screenHint,
     });
+    if (flowVersion !== oauthFlowVersion) {
+      throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_CANCELLED, "已取消授权。");
+    }
+    if (!peekPendingOAuthSession(state)) {
+      throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_EXPIRED, "登录事务已过期，请重新尝试。");
+    }
     const openAuthorizationWindow =
       options?.openAuthorizationWindow ?? openOAuthAuthorizationWindow;
     await openAuthorizationWindow(authorizeUrl);
@@ -299,6 +308,7 @@ async function startLoginInternal(
 
 /** 用户明确取消当前安全授权后，允许下一次授权重新建立事务。 */
 export function cancelLogin(): { cancelled: boolean } {
+  oauthFlowVersion += 1;
   if (activeBrowserLink) { activeBrowserLink.cancel(); return { cancelled: true }; }
   if (activeDevice) {
     activeDevice.cancel();
@@ -322,21 +332,35 @@ export async function handleCallback(
   expectedUid?: string;
 }> {
   const url = parseOAuthCallbackUrl(rawUrl);
-  const callbackError = url.searchParams.get("error");
+  const parameters = url.searchParams;
+  const callbackError = parameters.get("error");
+  const state = parameters.get("state") ?? "";
+  const code = parameters.get("code") ?? "";
+  if (["state", "code", "error", "iss"].some((key) => parameters.getAll(key).length > 1)
+      || !state || (!code && !callbackError) || (parameters.has("code") && parameters.has("error"))) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 回调缺少必要参数或包含冲突参数。");
+  }
+
+  // Success and error callbacks must both belong to a live, single-use transaction.
+  const pending = peekPendingOAuthSession(state);
+  if (!pending || !safeEqual(pending.state, state)) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 回调不合法：state 缺失、过期或已被使用。");
+  }
+  const callbackIssuer = parameters.get("iss");
+  if ((parameters.has("iss") && !safeEqual(callbackIssuer ?? "", pending.issuer))
+      || !pending.nonce || !/^[A-Za-z0-9._~-]{43,128}$/u.test(pending.codeVerifier)) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 事务校验失败，请重新尝试登录。");
+  }
+  consumePendingOAuthSession(state);
+
   if (callbackError) {
-    // 错误回调同样消费 state，避免用户取消后该授权事务继续可用。
-    const errorState = url.searchParams.get("state");
-    const failedTransaction = errorState ? peekPendingOAuthSession(errorState) : null;
-    if (errorState) {
-      consumePendingOAuthSession(errorState);
-    }
     const isDenied = callbackError === "access_denied" || callbackError === "user_cancelled";
     const isProviderUnavailable = callbackError === "temporarily_unavailable";
     logger.warn("account", "oauth-callback-error", {
       error: ["access_denied", "user_cancelled", "temporarily_unavailable", "server_error", "login_required"].includes(callbackError)
         ? callbackError : "unknown_oauth_error",
-      loginProvider: failedTransaction?.loginProvider ?? null,
-      purpose: failedTransaction?.purpose ?? null,
+      loginProvider: pending.loginProvider ?? null,
+      purpose: pending.purpose ?? null,
       code: isProviderUnavailable ? ACCOUNT_ERROR_CODES.OAUTH_SERVICE_UNAVAILABLE : ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR,
     });
     throw new AccountError(
@@ -353,28 +377,27 @@ export async function handleCallback(
     );
   }
 
-  const state = url.searchParams.get("state") ?? "";
-  const code = url.searchParams.get("code") ?? "";
-  if (!state || !code) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 回调缺少必要参数（state/code）。");
+  const assertTransactionActive = () => {
+    if (pending.flowVersion !== undefined && pending.flowVersion !== oauthFlowVersion) {
+      throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_CANCELLED, "已取消授权。");
+    }
+    if (Date.now() >= pending.expiresAt) {
+      throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_EXPIRED, "登录事务已过期，请重新尝试。");
+    }
+  };
+  let session: AccountSession;
+  try {
+    session = await exchangeGuliAuthorizationCode(rawUrl, {
+      state,
+      nonce: pending.nonce,
+      codeVerifier: pending.codeVerifier,
+    });
+  } catch (error) {
+    assertTransactionActive();
+    // Never restart authorization after a completed callback; preserve the specific failure.
+    throw error;
   }
-
-  // 单次使用：取出的瞬间即删除，重复回调或重放无法再次消费。
-  const pending = consumePendingOAuthSession(state);
-  if (!pending || !safeEqual(pending.state, state)) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 回调不合法：state 缺失、过期或已被使用。");
-  }
-
-  const callbackIssuer = url.searchParams.get("iss");
-  if (callbackIssuer && !safeEqual(callbackIssuer, pending.issuer)) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 回调 issuer 校验失败。");
-  }
-
-  const session = await exchangeGuliAuthorizationCode(rawUrl, {
-    state,
-    nonce: pending.nonce,
-    codeVerifier: pending.codeVerifier,
-  });
+  assertTransactionActive();
   logger.info("account", "oauth-completed", {
     provider: GULI_IDENTITY_PROVIDER,
     loginProvider: pending.loginProvider ?? "email",

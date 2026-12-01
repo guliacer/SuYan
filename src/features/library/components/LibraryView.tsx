@@ -96,15 +96,11 @@ import { AppTitleBar } from "./shell/AppTitleBar";
 import { AboutDialog } from "./shell/AboutDialog";
 import { AppUpdateDialog } from "./shell/AppUpdateDialog";
 import { LogExportDialog, type LogExportSelection } from "./shell/LogExportDialog";
-import {
-  PromptSiteRecommendationsView,
-  promptSiteRecommendations,
-  promptSiteCardToneClassNames,
-  type PromptSiteCardToneClassNames,
-} from "./recommendations/PromptSiteRecommendations";
 import { StartupLoadingScreen } from "./startup/StartupLoadingScreen";
 import { FeatureGuide } from "./FeatureGuide";
 import { ReleaseOnboardingDialog } from "./ReleaseOnboardingDialog";
+import { startAutomaticUpdateChecks } from "../utils/appUpdateMonitor";
+import { subscribeToGalleryImportNavigation } from "../utils/galleryImportNavigation";
 import { featureGuideDefinitions } from "./featureGuides";
 import startupArt1 from "../assets/startup-art-1.png?url";
 import startupArt2 from "../assets/startup-art-2.png?url";
@@ -129,7 +125,7 @@ import { VisualLifeMediaFrame } from "./VisualLifeEffectOverlay";
 import { MediaFullscreenOverlay } from "./MediaFullscreenOverlay";
 import { VideoPromptTile } from "./video/VideoPromptTile";
 import { LibraryDirectoryMode } from "./LibraryDirectoryMode";
-import { LibraryMediaViewer } from "./LibraryMediaViewer";
+import { LibraryMediaViewer, type LibraryMediaViewerTools } from "./LibraryMediaViewer";
 import { LibraryAssetInfo } from "./LibraryAssetInfo";
 import { getLibraryDirectoryAncestorIds, getLibraryItemDirectoryId, mergeLibraryDirectoryNodes, UNFILED_LIBRARY_DIRECTORY_ID } from "../utils/libraryDirectory";
 import { buildLibraryDirectoryColors } from "../utils/libraryDirectoryAppearance";
@@ -142,6 +138,7 @@ import {
   filterFavoritePromptCards,
   filterPromptCards,
   getPopularTags,
+  isDisplayableCardCategory,
   toPromptCardData,
   type PromptCardData,
   type PromptSortDirection,
@@ -153,6 +150,7 @@ import {
   spreadPromptGroupImages,
   type PromptImageGroup,
 } from "../utils/promptImageGroups";
+import { isNsfwItem } from "../utils/nsfwRating";
 import {
   getPromptGroupCategoryLabels,
   getPromptGroupCategoryMembershipKeys,
@@ -236,6 +234,7 @@ const SystemPreferencesDialog = lazy(() =>
 );
 // Load the full editor only after the viewer's explicit prompt expansion.
 const PromptDetailDialog = lazy(() => import("./PromptDetailDialog").then((module) => ({ default: module.PromptDetailDialog })));
+const MediaActionBar = lazy(() => import("./MediaActionBar").then((module) => ({ default: module.MediaActionBar })));
 const PromptLibraryManagerView = lazy(() =>
   import("./PromptLibraryManagerDialog").then((module) => ({ default: module.PromptLibraryManagerView })),
 );
@@ -244,6 +243,9 @@ const CanvasView = lazy(() =>
 );
 const WebAssistantView = lazy(() =>
   import("./WebAssistantView").then((module) => ({ default: module.WebAssistantView })),
+);
+const GalleryWebView = lazy(() =>
+  import("./GalleryWebView").then((module) => ({ default: module.GalleryWebView })),
 );
 const TextPromptLibrary = lazy(() =>
   import("@/features/prompts").then((module) => ({ default: module.PromptLibrary })),
@@ -382,8 +384,7 @@ export function LibraryView() {
   const searchQuery = useLibraryStore((state) => state.searchQuery);
   const tagOrder = useLibraryStore((state) => state.tagOrder);
   const likedImageIds = useLibraryStore((state) => state.likedImageIds);
-  const starredRecommendations = useLibraryStore((state) => state.starredRecommendations);
-  const toggleRecommendationStar = useLibraryStore((state) => state.toggleRecommendationStar);
+
   const generationModelOrder = useLibraryStore((state) => state.generationModelOrder);
   const hiddenGenerationModels = useLibraryStore((state) => state.hiddenGenerationModels);
   const themeMode = useLibraryStore((state) => state.themeMode);
@@ -592,7 +593,6 @@ export function LibraryView() {
   );
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateCheckData | null>(null);
-  const updateCheckStartedRef = useRef(false);
   const [isLogExportOpen, setIsLogExportOpen] = useState(false);
   const [logExportAction, setLogExportAction] = useState<"save" | "feedback" | null>(null);
   const isExportingLogs = logExportAction !== null;
@@ -683,43 +683,8 @@ export function LibraryView() {
   }, [initializeAccountStore, load]);
 
   useEffect(() => {
-    if (!hasInitialLoadFinished || startupOverlayPhase !== "hidden" || updateCheckStartedRef.current) {
-      return;
-    }
-
-    updateCheckStartedRef.current = true;
-    let isCanceled = false;
-
-    async function checkForStartupUpdate() {
-      try {
-        if (typeof window.suyanApi.readAppUpdatePreferences !== "function") {
-          return;
-        }
-
-        const preferencesResult = await window.suyanApi.readAppUpdatePreferences();
-        if (!preferencesResult.ok || !preferencesResult.data.automaticCheck) {
-          return;
-        }
-
-        const result = await window.suyanApi.checkForUpdates();
-        if (
-          !isCanceled &&
-          result.ok &&
-          result.data.status === "update_available" &&
-          result.data.latestVersion !== preferencesResult.data.ignoredVersion
-        ) {
-          setAvailableUpdate(result.data);
-        }
-      } catch {
-        // 更新检查是后台能力，网络不可用时不打扰正常使用；主进程会记录失败日志。
-      }
-    }
-
-    void checkForStartupUpdate();
-
-    return () => {
-      isCanceled = true;
-    };
+    if (!hasInitialLoadFinished || startupOverlayPhase !== "hidden") return;
+    return startAutomaticUpdateChecks({ api: window.suyanApi, onAvailable: setAvailableUpdate });
   }, [hasInitialLoadFinished, startupOverlayPhase]);
 
   useEffect(() => {
@@ -1094,49 +1059,12 @@ export function LibraryView() {
   // 网页助手与创作画布都用 WebContentsView 叠加在主窗口上，两者不可同时可见。
   // 进入网页助手时主动隐藏豆包网页画布；切走网页助手时销毁站点 view，释放渲染进程。
   useEffect(() => {
-    if (mainView === "webAssistant") {
+    if (mainView === "webAssistant" || mainView === "promptSites") {
       void window.suyanApi.hideDoubaoWebCanvas();
       return;
     }
     void window.suyanApi.hideWebAssistant();
   }, [mainView]);
-
-  // 原生 WebContentsView 总在 renderer DOM 上层；打开应用弹窗/浮层时先隐藏网页层，
-  // 否则模型配置、内容分级、系统设置、日志导出等内容会被网页内容盖住。
-  // 网页助手自己的目录和「导入素材」菜单由 WebAssistantView 负责截屏垫底，避免网页块消失。
-  useEffect(() => {
-    if (mainView !== "webAssistant") {
-      return;
-    }
-
-    const hasBlockingOverlay = Boolean(
-      aiErrorDialog ||
-        detailItemId ||
-        fullscreenMedia ||
-        isAiSettingsOpen ||
-        isNsfwSettingsOpen ||
-        isSystemPreferencesOpen ||
-        isLibraryRootsOpen ||
-        isDirectoryImportModeOpen ||
-        isAboutOpen ||
-        isLogExportOpen ||
-        accountDialogOpen,
-    );
-
-    void window.suyanApi.setWebAssistantVisibility(!hasBlockingOverlay);
-  }, [
-    accountDialogOpen,
-    aiErrorDialog,
-    detailItemId,
-    fullscreenMedia,
-    isAboutOpen,
-    isAiSettingsOpen,
-    isDirectoryImportModeOpen,
-    isLogExportOpen,
-    isNsfwSettingsOpen,
-    isSystemPreferencesOpen,
-    mainView,
-  ]);
 
   useEffect(() => {
     function handlePaste(event: ClipboardEvent) {
@@ -1489,6 +1417,9 @@ export function LibraryView() {
       if (!featureGuideCompleted.includes("visualLife") && featureGuideCompleted.includes("home")) {
         return "visualLife";
       }
+      if (systemPreferencesSection === "modules" && featureGuideCompleted.includes("systemPreferences") && !featureGuideCompleted.includes("voiceSettings")) {
+        return "voiceSettings";
+      }
       return systemPreferencesSection === "appearance" ? "appearance" : "systemPreferences";
     }
     if (isLibraryRootsOpen) {
@@ -1506,8 +1437,9 @@ export function LibraryView() {
     if (isCanvasResultPreviewOpen) {
       return "canvasResult";
     }
-    if (detailItemId && !featureGuideCompleted.includes("promptDetail")) {
-      return "promptDetail";
+    if (detailItemId) {
+      if (!featureGuideCompleted.includes("promptDetail")) return "promptDetail";
+      if (!featureGuideCompleted.includes("mediaViewer")) return "mediaViewer";
     }
     if (featureGuideCompleted.includes("home") && !featureGuideCompleted.includes("visualLife")) {
       return "visualLife";
@@ -1520,6 +1452,8 @@ export function LibraryView() {
     ) {
       return galleryMode === "grid" ? "promptCard" : "promptCardMasonry";
     }
+    if (mainView === "textPrompts" && featureGuideCompleted.includes("textPrompts") && !featureGuideCompleted.includes("voiceInput")) return "voiceInput";
+    if (mainView === "todo" && featureGuideCompleted.includes("todo") && !featureGuideCompleted.includes("todoVoice")) return "todoVoice";
     return mainView;
   }, [
     accountDialogOpen,
@@ -1597,10 +1531,24 @@ export function LibraryView() {
     !exportAuthorPrompt &&
     !aiErrorDialog &&
     !shouldShowReleaseOnboarding &&
-    (!detailItemId || activeFeatureGuideId === "promptDetail") &&
+    (!detailItemId || activeFeatureGuideId === "promptDetail" || activeFeatureGuideId === "mediaViewer") &&
     !fullscreenMedia &&
     !featureGuideCompleted.includes(activeFeatureGuideId) &&
     Boolean(featureGuideDefinitions[activeFeatureGuideId as keyof typeof featureGuideDefinitions]);
+
+  const hasNativeWebOverlay = Boolean(
+    startupOverlayPhase !== "hidden" || shouldShowFeatureGuide || shouldShowReleaseOnboarding ||
+    availableUpdate || exportAuthorPrompt || aiErrorDialog || detailItemId || fullscreenMedia ||
+    isAiSettingsOpen || isNsfwSettingsOpen || isSystemPreferencesOpen || isLibraryRootsOpen ||
+    isLibraryRootsDialogOpen || isDirectoryImportModeOpen || isImportMenuOpen ||
+    isAboutOpen || isLogExportOpen || accountDialogOpen,
+  );
+  useLayoutEffect(() => {
+    if (mainView !== "webAssistant" && mainView !== "promptSites") return;
+    // This blocker is independent of the child's guide/directory blocker. Neither
+    // component may restore native content while another application overlay is open.
+    void window.suyanApi.setWebAssistantVisibility(!hasNativeWebOverlay, "application");
+  }, [hasNativeWebOverlay, mainView]);
 
   useEffect(() => {
     if (isInitialLibraryLoading || hasNotifiedRendererReadyRef.current) {
@@ -1689,7 +1637,9 @@ export function LibraryView() {
       directoryName={mediaViewerDirectorySettings.nodes.find(node => node.id === directoryId)?.name}
       directoryColor={mediaViewerDirectoryColors.get(directoryId ?? "")}
       compact={compact}
+      hideHeader
       blur={blurNsfwImages}
+      showQuickActions={false}
       favorite={likedImageIds.includes(id)}
       onSave={handleSaveLibraryAssetInfo}
       onPreview={openFullscreenMedia}
@@ -1741,6 +1691,7 @@ export function LibraryView() {
         onNavigateNext={() => navigateDetail(1)}
         onNavigatePrevious={() => navigateDetail(-1)}
         onUpsertCustomCategory={upsertCustomCategory}
+        onSubmitToGallery={(input) => window.suyanApi.submitToGallery(input)}
         onShareGroup={() => {
           if (groupItems.length === 0) return;
           void requestExportZip(groupItems.map(groupItem => groupItem.id));
@@ -1762,6 +1713,42 @@ export function LibraryView() {
         onImportClipboardReferenceImage={importClipboardReferenceImage}
         onImportReferenceImageFromUrl={importReferenceImageFromUrl}
       />
+    );
+  }
+  function renderMediaActionsForItem(itemId: string, viewerTools: LibraryMediaViewerTools) {
+    const card = promptCards.find(candidate => candidate.id === itemId);
+    const rawItem = card ? null : libraryItemById.get(itemId);
+    const item = card ?? (rawItem ? toPromptCardData(rawItem) : null);
+    if (!item) return null;
+    const groupItems = getPromptImageGroupItems(item, promptCards, likedImageIds);
+    return (
+      <Suspense fallback={null}>
+        <MediaActionBar
+          item={item}
+          forceVisible={shouldShowFeatureGuide && (activeFeatureGuideId === "promptDetail" || activeFeatureGuideId === "mediaViewer")}
+          isBusy={isBusy}
+          isSendingToUpscale={upscaleSendingItemId === item.id}
+          isImageLiked={likedImageIds.includes(item.id)}
+          isCurrentMediaVideo={Boolean(item.imageFileName && isVideoMediaFile(item.imageFileName))}
+          canReveal={viewerTools.canReveal}
+          isImageRevealed={viewerTools.isImageRevealed}
+          onToggleReveal={viewerTools.onToggleReveal}
+          onCopyImage={() => copyImage(item.imageFileName)}
+          onExportImage={() => void exportImage(item.imageFileName)}
+          onPushToCanvas={(prompt, negativePrompt) => void pushImageToCanvas(item, prompt, negativePrompt)}
+          onSendToUpscale={() => void sendDetailImageToUpscale(item)}
+          onImportImages={() => void handleImportImageFilesForDetail(item.id)}
+          onImportClipboardImage={() => void handleImportClipboardImageForDetail(item.id)}
+          onToggleImageLike={() => void toggleFavoriteImage(item.id)}
+          onDelete={() => void handleDeleteDetailItem(item.id)}
+          onSaveAuthor={(name, url) => saveItem(item.id, { authorName: name || null, authorUrl: url || null }, { background: true, silent: true })}
+          onShareGroup={() => { if (groupItems.length > 0) void requestExportZip(groupItems.map(groupItem => groupItem.id)); }}
+          imageCount={groupItems.length}
+          imageToolBarButtons={viewerTools.toolbar}
+          imageToolMenuItems={viewerTools.menu}
+          className="absolute inset-x-0 bottom-0 min-h-16"
+        />
+      </Suspense>
     );
   }
   const handleCopyPromptItem = useCallback(
@@ -1817,6 +1804,20 @@ export function LibraryView() {
       to: view,
     });
   }
+
+  useEffect(() => subscribeToGalleryImportNavigation(window.suyanApi, () => {
+    // Preserve the suspended Gallery detail, but show the newly imported material
+    // in the browser rather than leaving the user on the download page.
+    skipNextImportPinClearRef.current = true;
+    setDetailItemId(null);
+    setFullscreenMedia(null);
+    setIsLibraryRootsOpen(false);
+    setIsLibraryRootsDialogOpen(false);
+    setActiveTag(null);
+    setCollectionMode("all");
+    setSearchQuery("");
+    openMainView("home");
+  }), [mainView, setSearchQuery]);
 
   async function sendDetailImageToUpscale(item: PromptCardData): Promise<void> {
     if (upscaleSendPendingRef.current || !item.imageFileName || isVideoMediaFile(item.imageFileName)) {
@@ -2282,34 +2283,33 @@ export function LibraryView() {
     void downloadRemoteMaterial(nextItemId);
   }
 
-  async function handleDeleteDetailItem() {
-    if (!detailItem) {
-      return;
-    }
-
-    const itemId = detailItem.id;
-    setDetailItemId(null);
+  async function handleDeleteDetailItem(itemId = detailItem?.id) {
+    if (!itemId || isBusy) return;
     await deleteItems([itemId], true);
+    // Keep the viewer available on failure and never close a different selection.
+    if (!useLibraryStore.getState().items.some(item => item.id === itemId)) {
+      setDetailItemId(current => current === itemId ? null : current);
+    }
   }
 
-  async function handleImportClipboardImageForDetail() {
-    if (!detailItem || isBusy) {
+  async function handleImportClipboardImageForDetail(itemId = detailItem?.id) {
+    if (!itemId || isBusy) {
       return;
     }
 
-    const importedItemId = await importClipboardImageForItem(detailItem.id);
+    const importedItemId = await importClipboardImageForItem(itemId);
 
     if (importedItemId) {
       setDetailItemId(importedItemId);
     }
   }
 
-  async function handleImportImageFilesForDetail() {
-    if (!detailItem || isBusy) {
+  async function handleImportImageFilesForDetail(itemId = detailItem?.id) {
+    if (!itemId || isBusy) {
       return;
     }
 
-    const importedItemId = await importImageFilesForItem(detailItem.id);
+    const importedItemId = await importImageFilesForItem(itemId);
 
     if (importedItemId) {
       setDetailItemId(importedItemId);
@@ -2489,6 +2489,8 @@ export function LibraryView() {
               onSaveImageViewTransform={saveImageViewTransform}
               renderInfo={renderMediaViewerInfo}
               renderPromptPanel={renderPromptPanelForItem}
+              renderMediaActions={renderMediaActionsForItem}
+              promptCollapseClosesViewer
             />
           )}
           onScanRoot={(rootId) => void scanLibraryRoot(rootId)}
@@ -2701,6 +2703,7 @@ export function LibraryView() {
               <div className={webAssistantShellClassName}>
                 <Suspense fallback={<DeferredViewFallback />}>
                   <WebAssistantView
+                    isApplicationOverlayOpen={hasNativeWebOverlay}
                     isFeatureGuideOpen={shouldShowFeatureGuide && activeFeatureGuideId === "webAssistant"}
                     isImportMenuOpen={isImportMenuOpen}
                     onNotify={showStatusMessage}
@@ -2710,16 +2713,30 @@ export function LibraryView() {
             </section>
               ) : null}
 
+                {mainView === "promptSites" ? (
+                  <section className={`h-full min-h-0 py-4 min-[1024px]:py-5 ${pageGutterClassName}`}>
+                    <div className={webAssistantShellClassName}>
+                      <Suspense fallback={<DeferredViewFallback />}>
+                        <GalleryWebView
+                          isApplicationOverlayOpen={hasNativeWebOverlay}
+                          isFeatureGuideOpen={shouldShowFeatureGuide && activeFeatureGuideId === "promptSites"}
+                          isImportMenuOpen={isImportMenuOpen}
+                        />
+                      </Suspense>
+                    </div>
+                  </section>
+                ) : null}
+
               {mainView === "imageUpscale" ? (
                 <Suspense fallback={<DeferredViewFallback />}>
                   <UpscaleWorkspace onSourceReplaced={handleUpscaleSourceReplaced} />
                 </Suspense>
               ) : null}
 
-              {(mainView !== "home" && mainView !== "canvas" && mainView !== "webAssistant" && mainView !== "imageUpscale") || mountedLexiconViews.size > 0 ? (
+              {(mainView !== "home" && mainView !== "canvas" && mainView !== "webAssistant" && mainView !== "imageUpscale" && mainView !== "promptSites") || mountedLexiconViews.size > 0 ? (
             <section
               className={`py-4 min-[1024px]:py-5 ${pageGutterClassName} ${mainView === "todo" ? "h-full min-h-0" : ""} ${
-                mainView === "home" || mainView === "canvas" || mainView === "webAssistant" || mainView === "imageUpscale" ? "hidden" : ""
+                mainView === "home" || mainView === "canvas" || mainView === "webAssistant" || mainView === "imageUpscale" || mainView === "promptSites" ? "hidden" : ""
               }`}
             >
               <div className={`${lexiconShellClassName} grid gap-4 ${mainView === "todo" ? "h-full min-h-0" : ""}`}>
@@ -2754,16 +2771,6 @@ export function LibraryView() {
                       <TodoWorkspace />
                     </Suspense>
                   </PromptLibraryErrorBoundary>
-                ) : null}
-
-                {mainView === "promptSites" ? (
-                  <PromptSiteRecommendationsView
-                    sites={promptSiteRecommendations}
-                    starredUrls={starredRecommendations}
-                    onToggleStar={(url) => void toggleRecommendationStar(url)}
-                      onCopySiteUrl={(site) => void copyText(site.url, t("已复制网址。"))}
-                    onOpenSite={(site) => void openExternalUrl(site.url, site.title)}
-                  />
                 ) : null}
 
                 {mountedLexiconViews.has("categoryLexicon") ? (
@@ -2868,6 +2875,7 @@ export function LibraryView() {
           onSaveImageViewTransform={saveImageViewTransform}
           renderInfo={renderMediaViewerInfo}
           renderPromptPanel={renderPromptPanelForItem}
+          renderMediaActions={renderMediaActionsForItem}
         />
       ) : null}
 
@@ -2970,8 +2978,9 @@ export function LibraryView() {
 
       {availableUpdate ? (
         <AppUpdateDialog
+          key={availableUpdate.latestVersion ?? "update"}
           update={availableUpdate}
-          onClose={() => setAvailableUpdate(null)}
+          onClose={() => setAvailableUpdate((current) => current?.latestVersion === availableUpdate.latestVersion ? null : current)}
         />
       ) : null}
 
@@ -10098,7 +10107,7 @@ const GridPromptGallery = memo(function GridPromptGallery({
             onPreviewMedia={onPreviewMedia}
             onToggleGroupSelection={onToggleGroupSelection}
             priorityImages={index < 8}
-            tone={promptSiteCardToneClassNames[index % promptSiteCardToneClassNames.length]}
+            tone={undefined}
             variant={variant}
             onViewDetail={onViewDetail}
           />
@@ -10125,7 +10134,7 @@ const GridPromptTile = memo(function GridPromptTile({
   onPreviewMedia,
   onToggleGroupSelection,
   priorityImages,
-  tone,
+  tone = { article: "", button: "", header: "", icon: "", tag: "" },
   variant,
   onViewDetail,
 }: {
@@ -10144,7 +10153,7 @@ const GridPromptTile = memo(function GridPromptTile({
   onPreviewMedia?: (item: PromptCardData) => void;
   onToggleGroupSelection?: (groupId: string) => void;
   priorityImages: boolean;
-  tone: PromptSiteCardToneClassNames;
+  tone?: { article: string; button: string; header: string; icon: string; tag: string; };
   variant: "full" | "compact";
   onViewDetail: (itemId: string) => void;
 }) {
@@ -10156,6 +10165,9 @@ const GridPromptTile = memo(function GridPromptTile({
   const hasLikedImage = !isCompact && group.items.some((groupItem) => likedImageIdSet.has(groupItem.id));
   const promptPreview = isCompact ? "" : buildPromptText(item, t);
   const sourceText = isCompact ? "" : getPromptSourceText(item, t);
+  const categoryLabel = item.category.trim();
+  const hasVisibleCategory = isDisplayableCardCategory(categoryLabel);
+  const hasCategoryBadge = visibleTags.length > 0 || hiddenTagCount > 0 || hasVisibleCategory;
   const handleViewDetail = useCallback(() => onViewDetail(item.id), [item.id, onViewDetail]);
   const handleCopyPrompt = useCallback(() => onCopyPrompt(item), [item, onCopyPrompt]);
   const handlePreviewMedia = useMemo(
@@ -10270,28 +10282,40 @@ const GridPromptTile = memo(function GridPromptTile({
 
       {isCompact ? null : (
         <div className="grid gap-2 px-3 py-3">
-          <div data-feature-guide="prompt-card-content" className="grid gap-2">
-            <p className="line-clamp-1 text-xs text-muted">{sourceText}</p>
-            <p className="line-clamp-2 text-xs leading-5 text-muted">{promptPreview}</p>
-          </div>
-          <div data-feature-guide="prompt-card-tags" className="flex min-h-7 max-h-14 flex-wrap gap-1.5 overflow-hidden">
-            {visibleTags.length > 0 ? (
-              <>
-                {visibleTags.map((tag) => (
-                  <span className={`max-w-full truncate rounded-lg border px-2 py-1 text-xs ${tone.tag}`} key={tag}>
-                    {tag}
-                  </span>
-                ))}
-                {hiddenTagCount > 0 ? (
-                  <span className={`max-w-full truncate rounded-lg border px-2 py-1 text-xs ${tone.tag}`}>
-                    +{hiddenTagCount}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              <span className={`max-w-full truncate rounded-lg border px-2 py-1 text-xs ${tone.tag}`}>
-                {item.category}
-              </span>
+          <div className="relative grid gap-2">
+            <div data-feature-guide="prompt-card-content" className="grid gap-2">
+              <p className="line-clamp-1 text-xs text-muted">{sourceText}</p>
+              <p className={`line-clamp-2 text-xs leading-5 text-muted ${hasCategoryBadge ? "" : "invisible"}`}>
+                {promptPreview}
+              </p>
+            </div>
+            <div
+              data-feature-guide="prompt-card-tags"
+              className={`flex min-h-7 max-h-14 flex-wrap gap-1.5 overflow-hidden ${hasCategoryBadge ? "" : "invisible"}`}
+            >
+              {visibleTags.length > 0 ? (
+                <>
+                  {visibleTags.map((tag) => (
+                    <span className={`max-w-full truncate rounded-lg border px-2 py-1 text-xs ${tone.tag}`} key={tag}>
+                      {tag}
+                    </span>
+                  ))}
+                  {hiddenTagCount > 0 ? (
+                    <span className={`max-w-full truncate rounded-lg border px-2 py-1 text-xs ${tone.tag}`}>
+                      +{hiddenTagCount}
+                    </span>
+                  ) : null}
+                </>
+              ) : hasVisibleCategory ? (
+                <span className={`max-w-full truncate rounded-lg border px-2 py-1 text-xs ${tone.tag}`}>
+                  {categoryLabel}
+                </span>
+              ) : null}
+            </div>
+            {hasCategoryBadge ? null : (
+              <p className="absolute inset-x-0 top-6 line-clamp-3 text-xs leading-5 text-muted">
+                {promptPreview}
+              </p>
             )}
           </div>
           <div data-feature-guide="prompt-card-actions" className="grid grid-cols-2 gap-2 pt-1">

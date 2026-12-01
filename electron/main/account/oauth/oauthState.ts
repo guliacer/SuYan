@@ -23,6 +23,8 @@ export interface PendingOAuthSession {
   purpose?: AccountOAuthPurpose;
   /** 关联事务绑定的当前用户 uid，只存在主进程内存。 */
   expectedUid?: string;
+  /** Main-only flow context; never persisted, logged or sent through IPC. */
+  flowVersion?: number;
   state: string;
   nonce: string;
   codeVerifier: string;

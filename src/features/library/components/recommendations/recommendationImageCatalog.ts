@@ -37,10 +37,6 @@ export const recommendationImageCatalog: Record<string, string[]> = {
     "/images/anyrouter/models.webp",
     "/images/anyrouter/gemini.webp",
   ],
-  "https://fufu.iqach.top/?mode=user": [
-    "/images/mimo/login.webp",
-    "/images/mimo/dashboard.webp",
-  ],
   "https://keungliang.dpdns.org/sign-up?aff=qWHi": [
     "/images/new-cross/home.webp",
     "/images/new-cross/checkin.webp",

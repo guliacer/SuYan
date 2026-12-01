@@ -1,19 +1,27 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, ExternalLink, Globe2, Images, Star, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, EyeOff, ExternalLink, Globe2, Images, Star, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useLocale } from "@/components/LocaleProvider";
 import { CAPSULE_TONES, type CapsuleTone } from "@/components/ui/capsuleTones";
 import { getRecommendationImagePaths } from "./recommendationImageCatalog";
 import { resolveRecommendationImageUrls } from "./recommendationImages";
 import { IMAGE_GEN_SITE_RECOMMENDATIONS, type RecommendationSite } from "../../types/recommendationSites";
+import {
+  orderPromptSiteRecommendations,
+  PINNED_PROMPT_SITE_URL,
+  SECOND_PINNED_PROMPT_SITE_URL,
+  THIRD_PINNED_PROMPT_SITE_URL,
+} from "../../utils/recommendationOrdering";
+
+export {
+  orderPromptSiteRecommendations,
+  PINNED_PROMPT_SITE_URL,
+  SECOND_PINNED_PROMPT_SITE_URL,
+  THIRD_PINNED_PROMPT_SITE_URL,
+} from "../../utils/recommendationOrdering";
 
 type PromptSiteRecommendation = RecommendationSite;
-
-/** 固定置顶的提示词网站：始终排在「提示词网站推荐」分类的第一位。 */
-export const PINNED_PROMPT_SITE_URL = "https://ai.wuyeshen.de5.net/";
-/** 固定第二位的提示词网站：始终排在置顶站之后、其余站点之前。 */
-export const SECOND_PINNED_PROMPT_SITE_URL = "https://pan.quark.cn/s/3b60f26d43a8";
 
 const promptSiteRecommendations: PromptSiteRecommendation[] = [
   {
@@ -29,6 +37,13 @@ const promptSiteRecommendations: PromptSiteRecommendation[] = [
     url: SECOND_PINNED_PROMPT_SITE_URL,
     description: "整理的提示词知识库网盘，学习写法、案例和结构。",
     tags: ["提示词网盘", "资源分享", "案例学习"],
+  },
+  {
+    title: "smallbanana 生图公益站",
+    domain: "freeshengtu.com",
+    url: THIRD_PINNED_PROMPT_SITE_URL,
+    description: "smallbanana 生图公益站的提示词页面，浏览生图相关内容并获取创作灵感。",
+    tags: ["生图提示词", "提示词参考", "创作灵感"],
   },
   {
     title: "OpenNana",
@@ -287,13 +302,6 @@ const freeApiSiteRecommendations: PromptSiteRecommendation[] = [
     tags: ["免费", "L 站", "自动签到"],
   },
   {
-    title: "MIMO 公益站",
-    domain: "fufu.iqach.top",
-    url: "https://fufu.iqach.top/?mode=user",
-    description: "L 站注册，不可签到，没有额度限制。",
-    tags: ["免费", "L 站公益", "不限额度"],
-  },
-  {
     title: "New Cross",
     domain: "keungliang.dpdns.org",
     url: "https://keungliang.dpdns.org/sign-up?aff=qWHi",
@@ -362,44 +370,62 @@ export type PromptSiteRecommendationsViewProps = {
   onOpenSite: (site: PromptSiteRecommendation) => void;
 };
 
-/**
- * 分类内排序：置顶站永远第一、第二置顶站永远第二，其余「星标优先」并保持各自原始相对顺序（稳定排序）。
- */
-function rankPinned(url: string): number {
-  if (url === PINNED_PROMPT_SITE_URL) {
-    return 0;
-  }
-  if (url === SECOND_PINNED_PROMPT_SITE_URL) {
-    return 1;
-  }
-  return 2;
-}
-
-function orderRecommendations(
-  items: PromptSiteRecommendation[],
-  starredUrls: Set<string>,
-): PromptSiteRecommendation[] {
-  return items
-    .map((site, index) => ({ site, index }))
-    .sort((a, b) => {
-      const aPinned = rankPinned(a.site.url);
-      const bPinned = rankPinned(b.site.url);
-      if (aPinned !== bPinned) {
-        return aPinned - bPinned;
-      }
-      const aStarred = starredUrls.has(a.site.url) ? 0 : 1;
-      const bStarred = starredUrls.has(b.site.url) ? 0 : 1;
-      if (aStarred !== bStarred) {
-        return aStarred - bStarred;
-      }
-      return a.index - b.index;
-    })
-    .map((entry) => entry.site);
-}
-
 export function PromptSiteRecommendationsView({ sites, starredUrls, onToggleStar, onCopySiteUrl, onOpenSite }: PromptSiteRecommendationsViewProps) {
   const { t } = useLocale();
   const starredUrlSet = new Set(starredUrls);
+  const [hiddenUrls, setHiddenUrls] = useState<string[]>([]);
+  const hiddenUrlsRef = useRef<string[]>([]);
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
+  const [preferenceError, setPreferenceError] = useState<string | null>(null);
+  const writeQueue = useRef<Promise<void>>(Promise.resolve());
+  const writeRevision = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    void window.suyanApi.readRecommendationPreferences()
+      .then((result) => {
+        if (!active) return;
+        if (!result.ok) {
+          setPreferenceError(t("推荐隐藏设置读取失败。"));
+          return;
+        }
+        hiddenUrlsRef.current = result.data.hiddenUrls;
+        setHiddenUrls(result.data.hiddenUrls);
+      })
+      .catch(() => {
+        if (active) setPreferenceError(t("推荐隐藏设置读取失败。"));
+      })
+      .finally(() => {
+        if (active) setPreferencesLoaded(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [t]);
+
+  const setSiteHidden = useCallback((url: string, hidden: boolean) => {
+    const current = hiddenUrlsRef.current;
+    const next = hidden
+      ? [...new Set([...current, url])]
+      : current.filter((candidate) => candidate !== url);
+    if (next.length === current.length) return;
+
+    hiddenUrlsRef.current = next;
+    setHiddenUrls(next);
+    const revision = ++writeRevision.current;
+    const persist = async () => {
+      const result = await window.suyanApi.saveRecommendationPreferences({ hiddenUrls: next });
+      if (!result.ok) throw new Error("Recommendation preferences save failed");
+      if (writeRevision.current === revision) setPreferenceError(null);
+    };
+    writeQueue.current = writeQueue.current.then(persist, persist).catch(() => {
+      if (writeRevision.current === revision) {
+        setPreferenceError(t("推荐隐藏设置保存失败，重启后该更改可能无法保留。"));
+      }
+    });
+  }, [t]);
   // 分类与线上 resource-recommendations 的 index.js 对齐：
   // 个人项目 → 友情项目 → 代理推荐 → 免费 API → 收费 API → 提示词网站 → 生图网站。
   const sections: PersonalRecommendationSection[] = [
@@ -447,7 +473,22 @@ export function PromptSiteRecommendationsView({ sites, starredUrls, onToggleStar
     },
   ];
 
-  const totalRecommendationCount = sections.reduce((sum, section) => sum + section.items.length, 0);
+  const hiddenUrlSet = new Set(hiddenUrls);
+  const filteredSections = sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((site) => hiddenUrlSet.has(site.url) === showHidden),
+    }))
+    .filter((section) => section.items.length > 0);
+  const totalRecommendationCount = filteredSections.reduce((sum, section) => sum + section.items.length, 0);
+  const hiddenRecommendationCount = sections.reduce(
+    (sum, section) => sum + section.items.filter((site) => hiddenUrlSet.has(site.url)).length,
+    0,
+  );
+
+  if (!preferencesLoaded) {
+    return <div className="py-8 text-center text-sm text-muted" role="status">{t("正在读取推荐隐藏设置…")}</div>;
+  }
 
   return (
     <div data-feature-guide="prompt-sites-catalog" className="grid gap-5">
@@ -457,13 +498,46 @@ export function PromptSiteRecommendationsView({ sites, starredUrls, onToggleStar
           <div className="min-w-0">
             <h1 className="text-2xl font-semibold text-foreground">{t("资源推荐")}</h1>
           </div>
-          <span className="rounded-full border border-border bg-panel px-3 py-1 text-xs font-medium text-muted">
-            {t("{count} 个推荐", { count: totalRecommendationCount })}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-border bg-panel px-3 py-1 text-xs font-medium text-muted">
+              {t(showHidden ? "{count} 个已隐藏推荐" : "{count} 个推荐", { count: totalRecommendationCount })}
+            </span>
+            <div
+              aria-label={t("推荐显示方式")}
+              className="inline-flex items-center rounded-lg border border-border bg-panel p-0.5"
+              data-feature-guide="prompt-sites-view-toggle"
+              role="group"
+            >
+              <button
+                aria-pressed={!showHidden}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${!showHidden ? "bg-primary text-primary-foreground" : "text-muted hover:text-foreground"}`}
+                type="button"
+                onClick={() => setShowHidden(false)}
+              >
+                {t("推荐列表")}
+              </button>
+              <button
+                aria-pressed={showHidden}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${showHidden ? "bg-primary text-primary-foreground" : "text-muted hover:text-foreground"}`}
+                type="button"
+                onClick={() => setShowHidden(true)}
+              >
+                {t("已隐藏 ({count})", { count: hiddenRecommendationCount })}
+              </button>
+            </div>
+          </div>
         </div>
       </header>
 
-      {sections.map((section) => (
+      {preferenceError ? <p className="text-sm text-danger" role="alert">{preferenceError}</p> : null}
+
+      {filteredSections.length === 0 ? (
+        <p className="py-8 text-center text-sm text-muted">
+          {t(showHidden ? "暂时没有隐藏的推荐。" : "当前列表没有可显示的推荐。")}
+        </p>
+      ) : null}
+
+      {filteredSections.map((section) => (
         <section key={section.id} className="grid gap-3">
           <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border/60 pb-2">
             <div className="min-w-0">
@@ -475,7 +549,7 @@ export function PromptSiteRecommendationsView({ sites, starredUrls, onToggleStar
             </span>
           </div>
           <div className="grid gap-3 min-[760px]:grid-cols-2 min-[1180px]:grid-cols-3">
-            {orderRecommendations(section.items, starredUrlSet).map((site) => {
+            {orderPromptSiteRecommendations(section.items, starredUrlSet).map((site) => {
               const originalIndex = section.items.indexOf(site);
               return (
                 <PromptSiteRecommendationCard
@@ -483,7 +557,9 @@ export function PromptSiteRecommendationsView({ sites, starredUrls, onToggleStar
                   site={site}
                   tone={promptSiteCardToneClassNames[originalIndex % promptSiteCardToneClassNames.length]}
                   starred={starredUrlSet.has(site.url)}
+                  hidden={hiddenUrlSet.has(site.url)}
                   onToggleStar={() => onToggleStar(site.url)}
+                  onToggleHidden={() => setSiteHidden(site.url, !hiddenUrlSet.has(site.url))}
                   onCopyUrl={() => onCopySiteUrl(site)}
                   onOpen={() => onOpenSite(site)}
                 />
@@ -532,12 +608,14 @@ type PromptSiteRecommendationCardProps = {
   site: PromptSiteRecommendation;
   tone: PromptSiteCardToneClassNames;
   starred: boolean;
+  hidden: boolean;
   onToggleStar: () => void;
+  onToggleHidden: () => void;
   onCopyUrl: () => void;
   onOpen: () => void;
 };
 
-function PromptSiteRecommendationCard({ site, tone, starred, onToggleStar, onCopyUrl, onOpen }: PromptSiteRecommendationCardProps) {
+function PromptSiteRecommendationCard({ site, tone, starred, hidden, onToggleStar, onToggleHidden, onCopyUrl, onOpen }: PromptSiteRecommendationCardProps) {
   const { t } = useLocale();
   const [isViewerOpen, setIsViewerOpen] = useState(false);
   const imageUrls = resolveRecommendationImageUrls(getRecommendationImagePaths(site.url));
@@ -567,6 +645,21 @@ function PromptSiteRecommendationCard({ site, tone, starred, onToggleStar, onCop
           <Star size={16} className={starred ? "fill-current" : ""} />
           <span className="icon-tooltip-button__bubble" role="tooltip">
             {starred ? t("取消星标") : t("星标置顶")}
+          </span>
+        </button>
+        <button
+          aria-label={hidden ? t("恢复推荐：{title}", { title: localizedTitle }) : t("隐藏推荐：{title}", { title: localizedTitle })}
+          aria-pressed={hidden}
+          className={`icon-tooltip-button flex size-7 shrink-0 items-center justify-center rounded-lg outline-none transition-all hover:-translate-y-0.5 focus-visible:ring-2 focus-visible:ring-primary/25 ${hidden ? "text-primary" : "text-muted hover:text-foreground"}`}
+          data-feature-guide="prompt-sites-hide"
+          data-tooltip-align="end"
+          data-tooltip-placement="above"
+          type="button"
+          onClick={onToggleHidden}
+        >
+          {hidden ? <Eye size={16} /> : <EyeOff size={16} />}
+          <span className="icon-tooltip-button__bubble" role="tooltip">
+            {hidden ? t("恢复显示") : t("隐藏推荐")}
           </span>
         </button>
       </div>

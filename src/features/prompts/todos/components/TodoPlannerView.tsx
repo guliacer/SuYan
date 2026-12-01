@@ -1,3 +1,4 @@
+import { compareTodoTasksNewestFirst } from "../utils/todoOrder";
 import { CalendarDays, Check, Circle, Clock3, Flag, ListTodo } from "lucide-react";
 import { useState, type DragEvent } from "react";
 import type { TodoProject, TodoTask, UpdateTodoTaskInput } from "../../types";
@@ -30,7 +31,7 @@ export function TodoPlannerView({ tasks, projects, isBusy, onCompleteTask, onUpd
   const holidays = calendar.holiday?.calendar?.year === month.getFullYear() ? calendar.holiday.calendar.days : [];
   const buckets = buildTodoMonthBuckets(tasks, month.getFullYear(), month.getMonth(), (date) => resolveTodoWorkday(date, settings, holidays).isWorkday);
   const unplanned = tasks.filter((task) => !task.archived && task.status !== "cancelled" && task.status !== "completed" && !getTodoPlannedDate(task))
-    .sort((left, right) => left.orderKey.localeCompare(right.orderKey, "zh-CN"));
+    .sort(compareTodoTasksNewestFirst);
   const selected = buckets.find((bucket) => bucket.date === selectedDate) ?? buckets[0]!;
   const selectedWorkday = resolveTodoWorkday(selected.date, settings, holidays);
   const plannedCount = buckets.reduce((sum, bucket) => sum + bucket.tasks.length, 0);

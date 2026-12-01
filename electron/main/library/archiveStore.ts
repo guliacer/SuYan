@@ -214,18 +214,31 @@ export async function importLibraryZip(): Promise<{
     return { canceled: true, library: await readLibraryFile(), importedCount: 0 };
   }
 
+  const imported = await importLibraryArchiveFiles(result.filePaths);
+  return { canceled: false, ...imported };
+}
+
+/**
+ * 无对话框入口：按顺序导入给定分享包（深链导入等场景使用）。
+ * 与手动导入共用同一条校验、落盘与知识库合并链路。
+ */
+export async function importLibraryArchiveFiles(filePaths: readonly string[]): Promise<{
+  library: LibraryFile;
+  importedCount: number;
+  settings?: LibraryViewSettings;
+}> {
   const currentAuthor = await snapshotWorkAuthor();
   let library = await readLibraryFile();
   let importedCount = 0;
   let settings: LibraryViewSettings | undefined;
   const knowledgeImageFilesByBackup = new Map<string, Map<string, string>>();
-  for (const filePath of result.filePaths) {
+  for (const filePath of filePaths) {
     const imported = await importArchiveFile(filePath, currentAuthor, knowledgeImageFilesByBackup);
     library = imported.library;
     importedCount += imported.importedCount;
     settings = imported.settings ?? settings;
   }
-  return { canceled: false, library, importedCount, settings };
+  return { library, importedCount, settings };
 }
 
 async function importArchiveFile(

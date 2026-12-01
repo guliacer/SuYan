@@ -28,7 +28,7 @@ export function TodoTodayView({ tasks, projects, now, isBusy, onEdit, onComplete
     const project = projectFor(task);
     const completed = task.status === "completed";
     const due = getTodoDeadlineAt(task);
-    return <div key={task.id} className={focused ? "rounded-2xl border border-primary/30 bg-primary-soft/30 p-4 min-[720px]:p-5" : "group flex items-start gap-3 rounded-xl border border-border/70 bg-panel/70 px-3 py-3 transition-colors hover:border-primary/30 min-[720px]:px-4"}>
+    return <div key={task.id} data-created-item-id={task.id} className={focused ? "rounded-2xl border border-primary/30 bg-primary-soft/30 p-4 min-[720px]:p-5" : "group flex items-start gap-3 rounded-xl border border-border/70 bg-panel/70 px-3 py-3 transition-colors hover:border-primary/30 min-[720px]:px-4"}>
       {focused ? <div className="mb-4 flex items-center gap-2 text-xs font-medium text-primary"><Sparkles size={14} />{t("先从这一件开始")}<span className="ml-auto rounded-full border border-primary/20 bg-panel/70 px-2 py-0.5 text-[10px]">{task.status === "in-progress" ? t("进行中") : t("下一步")}</span></div> : null}
       <div className={focused ? "flex items-start gap-3" : "contents"}>
         <button type="button" aria-label={completed ? t("恢复事项：{title}", { title: task.title }) : t("完成事项：{title}", { title: task.title })} disabled={isBusy} className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full text-primary outline-none hover:bg-primary-soft focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-50" onClick={() => void (completed ? onUpdate(task.id, { status: "todo", progress: 0, completedAt: undefined }) : onComplete(task.id))}>{completed ? <CircleCheck size={22} /> : <Circle size={22} strokeWidth={1.4} />}</button>

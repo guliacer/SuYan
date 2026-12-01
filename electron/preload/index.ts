@@ -1,3 +1,4 @@
+import type { VoiceInputDestination, VoiceInputStatus } from "../../src/types/voiceInput";
 import type { TagOrganizationRequest } from "../../src/features/library/types/tagKnowledge";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
@@ -27,6 +28,7 @@ import type {
 } from "../../src/features/prompts/types";
 import type { ProxySettings } from "../../src/features/library/types/proxy";
 import type {
+  GallerySubmissionInput,
   CompressProgress,
   ExternalLibrarySyncData,
   FfmpegInstallProgress,
@@ -34,6 +36,8 @@ import type {
   IpcResult,
   ModuleInstallProgress,
   SuyanApi,
+  RecommendationPreferences,
+  VoiceInputShortcutPreferences,
 } from "../../src/types/suyanApi";
 import { IpcChannelName } from "../shared/ipcChannels";
 import type { AccountPublicStatus } from "../../src/features/account/types/account";
@@ -53,6 +57,9 @@ const suyanApi: SuyanApi = {
   checkForUpdates: () => invoke(IpcChannelName.AppUpdateCheck),
   readAppUpdatePreferences: () => invoke(IpcChannelName.AppUpdatePreferencesRead),
   saveAppUpdatePreferences: (preferences) => invoke(IpcChannelName.AppUpdatePreferencesSave, preferences),
+  readRecommendationPreferences: () => invoke(IpcChannelName.RecommendationPreferencesRead),
+  saveRecommendationPreferences: (preferences: RecommendationPreferences) =>
+    invoke(IpcChannelName.RecommendationPreferencesSave, preferences),
   readAccelerationStatus: () => invoke(IpcChannelName.AppAccelerationStatusRead),
   saveAccelerationSettings: (settings) => invoke(IpcChannelName.AppAccelerationSettingsSave, settings),
   readLibrary: () => invoke(IpcChannelName.LibraryRead),
@@ -101,6 +108,18 @@ const suyanApi: SuyanApi = {
   deleteTodoWidget: (id: string) => invoke(IpcChannelName.TodoWidgetDelete, id),
   reorderTodoWidgets: (ids: string[]) => invoke(IpcChannelName.TodoWidgetReorder, ids),
   readLibraryViewSettings: () => invoke(IpcChannelName.LibraryViewSettingsRead),
+  readVoiceInputShortcutPreferences: () => invoke(IpcChannelName.VoiceInputShortcutSettingsRead),
+  saveVoiceInputShortcutPreferences: (preferences: VoiceInputShortcutPreferences) =>
+    invoke(IpcChannelName.VoiceInputShortcutSettingsSave, preferences),
+  setVoiceInputShortcutCaptureActive: (active: boolean) => ipcRenderer.send(IpcChannelName.VoiceInputShortcutCaptureSet, active),
+  onVoiceInputHotkey: (callback: (destination: VoiceInputDestination) => void) => {
+    const handler = (_event: unknown, destination: unknown) => callback(destination as VoiceInputDestination);
+    ipcRenderer.on(IpcChannelName.VoiceInputHotkey, handler);
+    return () => ipcRenderer.removeListener(IpcChannelName.VoiceInputHotkey, handler);
+  },
+  publishVoiceInputStatus: (status: VoiceInputStatus) => ipcRenderer.send(IpcChannelName.VoiceInputStatus, status),
+  deliverVoiceInputText: (text: string, targetWindow: string | null) =>
+    invoke(IpcChannelName.VoiceInputTextDeliver, text, targetWindow),
   previewTagOrganization: () => invoke(IpcChannelName.TagOrganizationPreview),
   applyTagOrganization: (request: TagOrganizationRequest) => invoke(IpcChannelName.TagOrganizationApply, request),
   undoTagOrganization: () => invoke(IpcChannelName.TagOrganizationUndo),
@@ -172,6 +191,7 @@ const suyanApi: SuyanApi = {
     invoke(IpcChannelName.VideoReferenceImageImportClipboard, itemId),
   importReferenceImageFromUrl: (itemId: string, url: string) =>
     invoke(IpcChannelName.VideoReferenceImageImportUrl, itemId, url),
+  submitToGallery: (input: GallerySubmissionInput) => invoke(IpcChannelName.GallerySubmit, input),
   exportZip: (itemIds: string[], authorChoice?: "keep" | "associate") =>
     invoke(IpcChannelName.ArchiveExportZip, itemIds, authorChoice),
   onExportProgress: (callback) => {
@@ -212,14 +232,14 @@ const suyanApi: SuyanApi = {
   prepareWebAssistant: (input) => invoke(IpcChannelName.WebAssistantPrepare, input),
   setWebAssistantBounds: (payload) => invoke(IpcChannelName.WebAssistantBounds, payload),
   showWebAssistant: (platform, customUrl) => invoke(IpcChannelName.WebAssistantShow, platform, customUrl),
-  setWebAssistantVisibility: (visible) => invoke(IpcChannelName.WebAssistantVisibility, visible),
+  setWebAssistantVisibility: (visible, scope) => invoke(IpcChannelName.WebAssistantVisibility, visible, scope),
   captureWebAssistant: (platform, customUrl) =>
     invoke(IpcChannelName.WebAssistantCapture, platform, customUrl),
   executeWebAssistantScript: (platform: string, script: string, customUrl?: string | null) =>
     invoke(IpcChannelName.WebAssistantExecuteScript, platform, script, customUrl),
   importWebAssistantCapture: (platform: string, options?: { title?: string | null; prompt?: string | null; customUrl?: string | null } | null) =>
     invoke(IpcChannelName.WebAssistantImportCapture, platform, options),
-  hideWebAssistant: (platform) => invoke(IpcChannelName.WebAssistantHide, platform),
+  hideWebAssistant: (platform, customUrl) => invoke(IpcChannelName.WebAssistantHide, platform, customUrl),
   disposeWebAssistant: () => invoke(IpcChannelName.WebAssistantDispose),
   readWeatherSettings: () => invoke(IpcChannelName.WeatherSettingsRead),
   claimWeatherPrompt: () => invoke(IpcChannelName.WeatherPromptClaim),
@@ -298,6 +318,18 @@ const suyanApi: SuyanApi = {
     const handler = (_event: unknown, progress: unknown) => callback(progress as FfmpegInstallProgress);
     ipcRenderer.on(IpcChannelName.ComponentFfmpegInstallProgress, handler);
     return () => ipcRenderer.removeListener(IpcChannelName.ComponentFfmpegInstallProgress, handler);
+  },
+  asrModels: () => invoke(IpcChannelName.AsrModels),
+  asrSelectModel: (modelId) => invoke(IpcChannelName.AsrSelectModel, modelId),
+  asrInstallModel: (modelId) => invoke(IpcChannelName.AsrInstallModel, modelId),
+  asrImportModel: (modelId) => invoke(IpcChannelName.AsrImportModel, modelId),
+  asrRemoveModel: (modelId) => invoke(IpcChannelName.AsrRemoveModel, modelId),
+  asrTranscribe: (payload) => invoke(IpcChannelName.AsrTranscribe, payload),
+  asrOpenDropbox: () => invoke(IpcChannelName.AsrOpenDropbox),
+  onAsrInstallProgress: (callback) => {
+    const handler = (_event: unknown, progress: unknown) => callback(progress as import("../../src/types/suyanApi").AsrInstallProgress);
+    ipcRenderer.on(IpcChannelName.AsrInstallProgress, handler);
+    return () => ipcRenderer.removeListener(IpcChannelName.AsrInstallProgress, handler);
   },
   minimizeWindow: () => invoke(IpcChannelName.WindowMinimize),
   resizeWindow: (edge, point) => invoke(IpcChannelName.WindowResize, edge, point),

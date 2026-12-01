@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -16,6 +17,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clipboard,
+  ClipboardType,
   Copy,
   Download,
   Expand,
@@ -52,6 +54,7 @@ import {
 } from "lucide-react";
 import { MarqueeText } from "@/components/ui/MarqueeText";
 import { AppDialog } from "@/components/ui/AppDialog";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { clampOverlayPosition, getAppOverlayBounds } from "@/components/ui/overlayPosition";
 import { useLocale } from "@/components/LocaleProvider";
 import { AppLogoMark } from "@/components/ui/AppLogoMark";
@@ -89,6 +92,8 @@ import {
   resolveAiActionRules,
 } from "../types/ai";
 import type { LibraryItem, PromptContentType } from "../types/library";
+import type { GallerySubmissionInput, GallerySubmissionResult, IpcResult } from "../../../types/suyanApi";
+import { getGallerySubmissionErrorMessage } from "../utils/gallerySubmissionFeedback";
 import {
   addTags,
   applyAnalysisInlineChips,
@@ -141,6 +146,7 @@ import { createPortal } from "react-dom";
 import { MediaFullscreenOverlay } from "./MediaFullscreenOverlay";
 import { hasBuiltinModuleCapability } from "../utils/moduleRegistry";
 import { useLibraryStore } from "../store/useLibraryStore";
+import { minPromptDetailEditorHeight, normalizePromptDetailEditorHeight } from "../../prompts/utils/promptViewSettings";
 import { VideoRuntimeInstallBanner } from "./VideoRuntimeInstallBanner";
 import type { PromptCardData } from "../utils/promptFilters";
 import {
@@ -209,7 +215,7 @@ const originalDetailImageDelayMs = 350;
 /** 文件大小超过此阈值（5MB）时在效果图右上角显示黄色感叹号提醒。 */
 const largeImageThreshold = 5 * 1024 * 1024;
 
-function formatFileSize(bytes: number): string {
+export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -251,6 +257,8 @@ type PromptDetailDialogProps = {
   onSendToUpscale: () => void;
   onNavigateNext: () => void;
   onNavigatePrevious: () => void;
+  /** Submit only the selected effect image and the current edited text. */
+  onSubmitToGallery: (input: GallerySubmissionInput) => Promise<IpcResult<GallerySubmissionResult>>;
   /** Export the current prompt group as a ZIP share package. */
   onShareGroup: () => void;
   /** Register a manually entered category before assigning it to the item. */
@@ -307,6 +315,7 @@ export function PromptDetailDialog({
   onSendToUpscale,
   onNavigateNext,
   onNavigatePrevious,
+  onSubmitToGallery,
   onShareGroup,
   onUpsertCustomCategory,
   onSave,
@@ -326,6 +335,63 @@ export function PromptDetailDialog({
   const { t } = useLocale();
   const [isAuthorHidden, setIsAuthorHidden] = useState(false);
   const accountUser = useAccountStore(state => state.user);
+  const [isSubmittingToGallery, setIsSubmittingToGallery] = useState(false);
+  const [gallerySubmissionFeedback, setGallerySubmissionFeedback] = useState<{ ok: true } | { ok: false; code: string } | null>(null);
+  const [gallerySubmissionGuardNotice, setGallerySubmissionGuardNotice] = useState<string | null>(null);
+  const [isGalleryImageTooLargeOpen, setIsGalleryImageTooLargeOpen] = useState(false);
+  const [galleryCompressionError, setGalleryCompressionError] = useState<string | null>(null);
+  const gallerySubmittingRef = useRef(false);
+  const galleryTitleInputRef = useRef<HTMLInputElement>(null);
+  const galleryMountedRef = useRef(true);
+  useEffect(() => {
+    galleryMountedRef.current = true;
+    return () => { galleryMountedRef.current = false; };
+  }, []);
+
+  async function handleSubmitToGallery() {
+    if (gallerySubmittingRef.current) return;
+    if (!titleDraft.trim()) {
+      setGallerySubmissionFeedback({ ok: false, code: "GALLERY_TITLE_REQUIRED" });
+      setGallerySubmissionGuardNotice(null);
+      galleryTitleInputRef.current?.focus();
+      return;
+    }
+    if (!accountUser) {
+      setGallerySubmissionFeedback({ ok: false, code: "GALLERY_AUTH_REQUIRED" });
+      return;
+    }
+    gallerySubmittingRef.current = true;
+    setIsSubmittingToGallery(true);
+    setGallerySubmissionFeedback(null);
+    setGallerySubmissionGuardNotice(null);
+    try {
+      const result = await onSubmitToGallery({
+        itemId: item.id,
+        title: titleDraft,
+        prompt: promptDraft,
+        negativePrompt: negativePromptDraft,
+      });
+      if (galleryMountedRef.current) {
+        if (result.ok) {
+          setGallerySubmissionFeedback({ ok: true });
+        } else if (["GALLERY_DUPLICATE_SUBMISSION", "GALLERY_SUBMISSION_COOLDOWN", "GALLERY_SUBMISSION_PENDING", "GALLERY_SUBMISSION_GUARD_UNAVAILABLE"].includes(result.error.code)) {
+          setGallerySubmissionFeedback(null);
+          setGallerySubmissionGuardNotice(result.error.code);
+        } else {
+          setGallerySubmissionFeedback({ ok: false, code: result.error.code });
+        }
+        if (!result.ok && result.error.code === "GALLERY_IMAGE_TOO_LARGE") {
+          setGalleryCompressionError(null);
+          setIsGalleryImageTooLargeOpen(true);
+        }
+      }
+    } catch {
+      if (galleryMountedRef.current) setGallerySubmissionFeedback({ ok: false, code: "GALLERY_SUBMISSION_FAILED" });
+    } finally {
+      gallerySubmittingRef.current = false;
+      if (galleryMountedRef.current) setIsSubmittingToGallery(false);
+    }
+  }
   const libraryItems = useLibraryStore(state => state.items);
   const [syncWorkOpen, setSyncWorkOpen] = useState(false);
   const [isAuthorEditing, setIsAuthorEditing] = useState(false);
@@ -340,6 +406,12 @@ export function PromptDetailDialog({
   const [savedGenerationMethod, setSavedGenerationMethod] = useState(item.generationMethod);
   const [savedPromptType, setSavedPromptType] = useState<PromptContentType>(item.promptType);
   const [moduleNoticeText, setModuleNoticeText] = useState("");
+  /** 「从剪贴板粘贴」按钮的瞬时成功态：图标切勾、底色转主色，1.2s 后回落。 */
+  const [isPastePromptSucceeded, setIsPastePromptSucceeded] = useState(false);
+  const pastePromptFeedbackTimer = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (pastePromptFeedbackTimer.current) window.clearTimeout(pastePromptFeedbackTimer.current);
+  }, []);
   const [analysisNoticeText, setAnalysisNoticeText] = useState("");
   const [tagDrafts, setTagDrafts] = useState<string[]>(item.tags);
   const [newTagDraft, setNewTagDraft] = useState("");
@@ -404,6 +476,11 @@ export function PromptDetailDialog({
   const modelMenuRef = useRef<HTMLDivElement | null>(null);
   const modelButtonRef = useRef<HTMLButtonElement | null>(null);
   const promptTextAreaRef = useRef<HTMLTextAreaElement | null>(null);
+  const promptEditorHeightRef = useRef<number | null>(null);
+  const promptEditorResizeStartHeightRef = useRef<number | null>(null);
+  const promptEditorResizeInteractionRef = useRef(false);
+  const savePromptDetailEditorHeightRef = useRef<(height: number) => void>(() => undefined);
+  const flushPromptDetailEditorHeightRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
   const promptDraftRef = useRef(promptDraft);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const referenceImagePopoverRef = useRef<HTMLDivElement | null>(null);
@@ -412,6 +489,11 @@ export function PromptDetailDialog({
   const currentIndexText = imageIndex >= 0 ? `${imageIndex + 1}/${imageCount}` : `1/${imageCount || 1}`;
   const isCurrentImageRevealed = revealedNsfwImageIds.has(item.id);
   const moduleState = useLibraryStore((state) => state.moduleState);
+  const promptDetailEditorHeight = useLibraryStore((state) => state.promptViewSettings.promptDetailEditorHeight);
+  const promptDetailEditorHeightCustomized = useLibraryStore((state) => state.promptViewSettings.promptDetailEditorHeightCustomized);
+  const hasCustomPromptDetailEditorHeight = promptDetailEditorHeightCustomized && promptDetailEditorHeight !== null;
+  const savePromptDetailEditorHeight = useLibraryStore((state) => state.savePromptDetailEditorHeight);
+  const flushPromptDetailEditorHeight = useLibraryStore((state) => state.flushPromptDetailEditorHeight);
   const categoryTaxonomy = useLibraryStore((state) => state.categoryTaxonomy);
   const videoRuntimeAvailable = hasBuiltinModuleCapability("video-runtime", moduleState);
   const isCurrentMediaVideoFile = Boolean(item.imageFileName && isVideoMediaFile(item.imageFileName));
@@ -702,6 +784,48 @@ export function PromptDetailDialog({
     }
   }, [isPromptEditing]);
 
+  promptEditorHeightRef.current = promptDetailEditorHeight;
+  savePromptDetailEditorHeightRef.current = savePromptDetailEditorHeight;
+  flushPromptDetailEditorHeightRef.current = flushPromptDetailEditorHeight;
+
+  useLayoutEffect(() => {
+    if (!isPromptEditing) {
+      return;
+    }
+
+    const textarea = promptTextAreaRef.current;
+    if (!textarea) {
+      return;
+    }
+
+    const reportHeight = () => {
+      const nextHeight = normalizePromptDetailEditorHeight(textarea.getBoundingClientRect().height);
+      if (nextHeight === null || nextHeight === promptEditorHeightRef.current) {
+        return;
+      }
+      promptEditorHeightRef.current = nextHeight;
+      const resizeStartHeight = promptEditorResizeStartHeightRef.current;
+      if (
+        promptEditorResizeInteractionRef.current &&
+        resizeStartHeight !== null &&
+        Math.abs(nextHeight - resizeStartHeight) >= 1
+      ) {
+        savePromptDetailEditorHeightRef.current(nextHeight);
+      }
+    };
+
+    const observer = new ResizeObserver(reportHeight);
+    observer.observe(textarea);
+    reportHeight();
+
+    return () => {
+      promptEditorResizeInteractionRef.current = false;
+      promptEditorResizeStartHeightRef.current = null;
+      observer.disconnect();
+      void flushPromptDetailEditorHeightRef.current();
+    };
+  }, [isPromptEditing]);
+
   useEffect(() => {
     // Embedded panels delegate viewer-level Escape to their host; auxiliary menus keep their own handlers.
     if (presentation === "panel") return;
@@ -921,9 +1045,9 @@ export function PromptDetailDialog({
     setIsAuthorEditing(false);
   }
 
-  async function handleCompressCurrentImage() {
+  async function handleCompressCurrentImage(): Promise<boolean> {
     if (!item.imageFileName || isCompressingImage || isCurrentMediaVideo) {
-      return;
+      return false;
     }
 
     const originalSize = imageFileSize;
@@ -947,11 +1071,25 @@ export function PromptDetailDialog({
         if (sizeResult.ok) {
           setImageFileSize(sizeResult.data.size);
         }
+        return true;
       } else if (!result.ok) {
         setCompressFeedback(null);
+        setGalleryCompressionError(t("图像压缩失败，请重试。"));
+      } else {
+        setGalleryCompressionError(t("图像未能压缩，请检查素材状态后重试。"));
       }
+    } catch {
+      setGalleryCompressionError(t("图像压缩失败，请重试。"));
     } finally {
       setIsCompressingImage(false);
+    }
+    return false;
+  }
+
+  async function handleCompressForGallerySubmission() {
+    setGalleryCompressionError(null);
+    if (await handleCompressCurrentImage()) {
+      setIsGalleryImageTooLargeOpen(false);
     }
   }
 
@@ -1459,6 +1597,45 @@ export function PromptDetailDialog({
   function startPromptEditing() {
     rememberPromptUndoSnapshot();
     setIsPromptEditing(true);
+  }
+
+  /**
+   * 用系统剪贴板里的文本整体替换当前提示词草稿。
+   * 替换前记录撤销快照，替换后直接进入编辑态并把光标放到开头，
+   * 便于用户立刻微调；翻译视图下禁用（避免把原文写进译文草稿）。
+   */
+  async function pastePromptFromClipboard() {
+    const result = await window.suyanApi.readClipboardText();
+
+    if (!result.ok) {
+      setAnalysisNoticeText(t("读取剪贴板失败：{message}", { message: result.error.message }));
+      return;
+    }
+
+    const nextPrompt = result.data.text.trim();
+
+    if (!nextPrompt) {
+      setAnalysisNoticeText(t("剪贴板里没有可用的提示词文本。"));
+      return;
+    }
+
+    setAnalysisNoticeText("");
+    rememberPromptUndoSnapshot();
+    updateActivePromptDraft(nextPrompt);
+    setIsPromptEditing(true);
+
+    setIsPastePromptSucceeded(true);
+    if (pastePromptFeedbackTimer.current) window.clearTimeout(pastePromptFeedbackTimer.current);
+    pastePromptFeedbackTimer.current = window.setTimeout(() => setIsPastePromptSucceeded(false), 1200);
+
+    window.setTimeout(() => {
+      const textarea = promptTextAreaRef.current;
+      if (!textarea) {
+        return;
+      }
+      textarea.focus();
+      textarea.setSelectionRange(0, 0);
+    }, 0);
   }
 
   function undoPromptChange() {
@@ -2243,11 +2420,18 @@ export function PromptDetailDialog({
               </div>
 
               <input
+                ref={galleryTitleInputRef}
+                placeholder={t("请输入标题")}
                  aria-label={t("编辑标题")}
                 className="w-full rounded-md border border-transparent bg-transparent px-0 py-1 text-2xl font-semibold leading-tight text-foreground outline-none transition-colors focus:border-border focus:bg-background focus:px-3 focus:ring-2 focus:ring-primary/20"
                 value={titleDraft}
                 onBlur={commitTitle}
-                onChange={(event) => setTitleDraft(event.target.value)}
+                onChange={(event) => {
+                  setTitleDraft(event.target.value);
+                  if (gallerySubmissionFeedback && !gallerySubmissionFeedback.ok && gallerySubmissionFeedback.code === "GALLERY_TITLE_REQUIRED") {
+                    setGallerySubmissionFeedback(null);
+                  }
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") {
                     event.currentTarget.blur();
@@ -2483,6 +2667,18 @@ export function PromptDetailDialog({
                   onClick={() => void translateCurrentPrompt(targetTranslationLanguage)}
                 />
                 <IconTooltipButton
+                  active={isPastePromptSucceeded}
+                  ariaLabel={t("从剪贴板粘贴提示词")}
+                  disabled={isViewingTranslatedPrompt || isAnalyzing || isOptimizingPrompt || isTranslatingPrompt || isReversingImagePrompt || isBusy}
+                  icon={isPastePromptSucceeded ? <Check size={14} /> : <ClipboardType size={14} />}
+                  label={isPastePromptSucceeded ? t("已粘贴到提示词") : t("从剪贴板粘贴提示词")}
+                  size="sm"
+                  tooltipAlign="center"
+                  tooltipPlacement="below"
+                  variant="panel"
+                  onClick={() => void pastePromptFromClipboard()}
+                />
+                <IconTooltipButton
                   active={isPromptEditing}
                   icon={isPromptEditing ? <Check size={14} /> : <Pencil size={14} />}
                   label={isPromptEditing ? t("完成") : t("编辑")}
@@ -2555,11 +2751,11 @@ export function PromptDetailDialog({
                 />
               ) : null}
               <div
-                className="h-full min-h-0 overflow-y-auto bg-background p-3"
+                className="flex h-full min-h-0 flex-col overflow-y-auto bg-background p-3"
               >
               {isPromptEditing ? (
                 <div
-                  className="grid min-h-0 gap-4"
+                  className="flex h-full min-h-0 flex-col gap-4"
                   onBlur={(event) => {
                     const nextFocusTarget = event.relatedTarget;
 
@@ -2573,14 +2769,58 @@ export function PromptDetailDialog({
                     setIsPromptEditing(false);
                   }}
                 >
-                  <label className="grid gap-2 text-xs font-medium text-muted">
+                  <label className="flex min-h-0 flex-1 flex-col gap-2 text-xs font-medium text-muted">
                     {t("正向提示词")}
                     <TextArea
                       ref={promptTextAreaRef}
-                      className={`${
-                        "h-[clamp(10rem,28dvh,24rem)] min-h-0 max-h-[min(38dvh,24rem)]"
-                      } border-transparent bg-transparent p-0 font-mono text-[11px] leading-5 [overflow-wrap:anywhere] focus:border-transparent focus:ring-0`}
+                      className="min-h-0 shrink-0 max-h-none border-transparent bg-transparent p-0 font-mono text-[11px] leading-5 [overflow-wrap:anywhere] focus:border-transparent focus:ring-0"
+                      rows={1}
+                      onPointerDown={(event) => {
+                        const textarea = promptTextAreaRef.current;
+                        if (!textarea) {
+                          promptEditorResizeInteractionRef.current = false;
+                          promptEditorResizeStartHeightRef.current = null;
+                          return;
+                        }
+
+                        const bounds = textarea.getBoundingClientRect();
+                        const resizeHandleSize = 24;
+                        promptEditorResizeInteractionRef.current =
+                          event.clientX >= bounds.right - resizeHandleSize &&
+                          event.clientY >= bounds.bottom - resizeHandleSize;
+                        promptEditorResizeStartHeightRef.current = promptEditorResizeInteractionRef.current
+                          ? Math.round(bounds.height)
+                          : null;
+                      }}
+                      onPointerUp={() => {
+                        const resizeStartHeight = promptEditorResizeStartHeightRef.current;
+                        const nextHeight = normalizePromptDetailEditorHeight(
+                          promptTextAreaRef.current?.getBoundingClientRect().height,
+                        );
+                        if (
+                          promptEditorResizeInteractionRef.current &&
+                          resizeStartHeight !== null &&
+                          nextHeight !== null &&
+                          Math.abs(nextHeight - resizeStartHeight) >= 1
+                        ) {
+                          promptEditorHeightRef.current = nextHeight;
+                          savePromptDetailEditorHeight(nextHeight);
+                        }
+                        promptEditorResizeInteractionRef.current = false;
+                        promptEditorResizeStartHeightRef.current = null;
+                      }}
+                      onPointerCancel={() => {
+                        promptEditorResizeInteractionRef.current = false;
+                        promptEditorResizeStartHeightRef.current = null;
+                      }}
                       resizeMode="vertical"
+                      style={{
+                        height: hasCustomPromptDetailEditorHeight
+                          ? `${promptDetailEditorHeight}px`
+                          : "calc(100% - 24px)",
+                        minHeight: `${minPromptDetailEditorHeight}px`,
+                        maxHeight: "none",
+                      }}
                       value={activePromptDraft}
                       onChange={(event) => updateActivePromptDraft(event.target.value)}
                     />
@@ -2649,7 +2889,41 @@ export function PromptDetailDialog({
             ) : null}
           </section>
 
-          <footer className="mt-4 grid shrink-0 grid-cols-3 sticky bottom-0 z-10 gap-2 bg-panel pt-2 min-[560px]:gap-3 min-[560px]:pt-3" data-feature-guide="prompt-detail-actions">
+          <footer className="mt-4 grid shrink-0 grid-cols-2 sticky bottom-0 z-10 gap-2 bg-panel pt-2 min-[560px]:grid-cols-4 min-[560px]:gap-3 min-[560px]:pt-3" data-feature-guide="prompt-detail-actions">
+            {gallerySubmissionFeedback ? (
+              <div role="status" aria-live="polite" className={
+                "col-span-full text-xs leading-5 " + (gallerySubmissionFeedback.ok ? "text-primary" : "text-danger")
+              }>
+                {gallerySubmissionFeedback.ok
+                  ? t("已提交画廊审核。")
+                  : t(getGallerySubmissionErrorMessage(gallerySubmissionFeedback.code))}
+                {!gallerySubmissionFeedback.ok && gallerySubmissionFeedback.code === "GALLERY_CONTRIBUTOR_REQUIRED" ? (
+                  <button
+                    type="button"
+                    className="ml-2 text-primary underline underline-offset-2"
+                    onClick={() => {
+                      void window.suyanApi.openExternalUrl("https://guliacer.ggff.net/#/submit").then((result) => {
+                        if (!result.ok && galleryMountedRef.current) setGallerySubmissionFeedback({ ok: false, code: "GALLERY_NETWORK_ERROR" });
+                      }).catch(() => {
+                        if (galleryMountedRef.current) setGallerySubmissionFeedback({ ok: false, code: "GALLERY_NETWORK_ERROR" });
+                      });
+                    }}
+                  >
+                    {t("申请投稿资格")}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            <Button
+              data-feature-guide="gallery-submission"
+              className="h-10 min-w-0 rounded-md px-1.5 text-xs min-[560px]:h-12 min-[560px]:px-3 min-[560px]:text-sm"
+              icon={isSubmittingToGallery ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
+              disabled={isSubmittingToGallery || isBusy || !item.imageFileName || isCurrentMediaVideoFile}
+              title={isCurrentMediaVideoFile ? t(getGallerySubmissionErrorMessage("GALLERY_MEDIA_UNSUPPORTED")) : t("投稿")}
+              onClick={() => void handleSubmitToGallery()}
+            >
+              <span className="min-w-0 truncate">{isSubmittingToGallery ? t("投稿中…") : t("投稿")}</span>
+            </Button>
             <Button
               className="h-10 min-w-0 rounded-md px-1.5 text-xs min-[560px]:h-12 min-[560px]:px-3 min-[560px]:text-sm"
               icon={<Share2 size={17} />}
@@ -2659,27 +2933,21 @@ export function PromptDetailDialog({
               <span className="min-w-0 truncate">{imageCount > 1 ? t("分享本组") : t("分享")}</span>
             </Button>
             <Button
-              className="h-10 min-w-0 rounded-md px-1.5 text-xs min-[560px]:h-12 min-[560px]:px-3 min-[560px]:text-sm border-progress bg-progress text-primary-foreground hover:bg-progress/90"
+              className="h-10 min-w-0 rounded-md px-1.5 text-xs min-[560px]:h-12 min-[560px]:px-1 min-[560px]:text-sm border-progress bg-progress text-primary-foreground hover:bg-progress/90"
               icon={<Copy size={17} />}
               variant="primary"
               title={t("复制提示词")}
               onClick={() => onCopyText(copyPromptText)}
             >
-              <span className="min-w-0 truncate">
-                <span className="min-[560px]:hidden">{t("复制")}</span>
-                <span className="hidden min-[560px]:inline">{t("复制提示词")}</span>
-              </span>
+              <span className="min-w-0 truncate">{t("复制")}</span>
             </Button>
             <Button
-              className="h-10 min-w-0 rounded-md px-1.5 text-xs min-[560px]:h-12 min-[560px]:px-3 min-[560px]:text-sm"
+              className="h-10 min-w-0 rounded-md px-1.5 text-xs min-[560px]:h-12 min-[560px]:px-1 min-[560px]:text-sm"
               icon={<Send size={17} />}
               title={t("传送到画布")}
               onClick={() => onPushPromptToCanvas(promptDraft, negativePromptDraft)}
             >
-              <span className="min-w-0 truncate">
-                <span className="min-[560px]:hidden">{t("传送")}</span>
-                <span className="hidden min-[560px]:inline">{t("传送到画布")}</span>
-              </span>
+              <span className="min-w-0 truncate">{t("传送")}</span>
             </Button>
           </footer>
         </aside>
@@ -2723,6 +2991,61 @@ export function PromptDetailDialog({
           onClose={() => setReferenceImagePreview(null)}
         />
       ) : null}
+      {gallerySubmissionGuardNotice ? (
+        <AppDialog
+          overlayClassName="z-[210] px-4 py-8"
+          panelClassName="relative z-[211] flex w-full max-w-md flex-col"
+          titleId="gallery-submission-guard-title"
+          onClose={() => setGallerySubmissionGuardNotice(null)}
+        >
+          <div className="flex items-start gap-3 px-5 pt-5">
+            <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-xl bg-warning-soft text-warning">
+              <AlertCircle size={18} />
+            </span>
+            <div className="min-w-0 flex-1 pt-0.5">
+              <h2 className="text-base font-semibold text-foreground" id="gallery-submission-guard-title">
+                {gallerySubmissionGuardNotice === "GALLERY_DUPLICATE_SUBMISSION"
+                  ? t("已拦截重复投稿")
+                  : gallerySubmissionGuardNotice === "GALLERY_SUBMISSION_COOLDOWN"
+                    ? t("投稿频率受限")
+                    : gallerySubmissionGuardNotice === "GALLERY_SUBMISSION_PENDING"
+                      ? t("投稿结果待确认")
+                      : t("投稿校验暂不可用")}
+              </h2>
+              <p className="mt-2 text-sm leading-6 text-muted" role="alert">
+                {t(getGallerySubmissionErrorMessage(gallerySubmissionGuardNotice))}
+              </p>
+            </div>
+          </div>
+          <footer className="mt-5 flex justify-end border-t border-border px-5 py-4">
+            <Button className="min-h-8 px-3 py-1.5 text-xs" type="button" variant="primary" onClick={() => setGallerySubmissionGuardNotice(null)}>
+              {t("知道了")}
+            </Button>
+          </footer>
+        </AppDialog>
+      ) : null}
+      <ConfirmDialog
+        cancelLabel={t("取消")}
+        confirmLabel={t("压缩当前图像")}
+        busyLabel={t("压缩中…")}
+        description={(
+          <div className="grid gap-2">
+            <p>
+              {imageFileSize > 0
+                ? t("当前效果图 {size}，超过 5 MB 的投稿限制。请先使用软件内的图像压缩工具压缩，再重新投稿。", { size: formatFileSize(imageFileSize) })
+                : t("投稿图片超过 5 MB 限制。请先使用软件内的图像压缩工具压缩，再重新投稿。")}
+            </p>
+            {galleryCompressionError ? <p className="text-danger" role="alert">{galleryCompressionError}</p> : null}
+          </div>
+        )}
+        icon={<AlertCircle size={18} />}
+        isBusy={isCompressingImage}
+        open={isGalleryImageTooLargeOpen}
+        title={t("投稿图片超过大小限制")}
+        tone="primary"
+        onCancel={() => setIsGalleryImageTooLargeOpen(false)}
+        onConfirm={() => void handleCompressForGallerySubmission()}
+      />
     </>
   );
 }
@@ -3593,7 +3916,7 @@ function CompactChip({
   );
 }
 
-type AuthorChipProps = {
+export type AuthorChipProps = {
   onSync?: () => void;
   author: string;
   authorAvatarUrl: string | null;
@@ -3603,7 +3926,7 @@ type AuthorChipProps = {
   onHide: () => void;
 };
 
-function AuthorChip({ author, authorAvatarUrl, authorUrl, sourceUrl, onEdit, onHide, onSync }: AuthorChipProps) {
+export function AuthorChip({ author, authorAvatarUrl, authorUrl, sourceUrl, onEdit, onHide, onSync }: AuthorChipProps) {
   const { t } = useLocale();
   const link = authorUrl ?? sourceUrl;
   const content = (
@@ -3652,7 +3975,7 @@ function AuthorChip({ author, authorAvatarUrl, authorUrl, sourceUrl, onEdit, onH
   );
 }
 
-type AuthorEditFormProps = {
+export type AuthorEditFormProps = {
   authorNameDraft: string;
   authorUrlDraft: string;
   onCancel: () => void;
@@ -3661,7 +3984,7 @@ type AuthorEditFormProps = {
   onSubmit: () => void;
 };
 
-function AuthorEditForm({
+export function AuthorEditForm({
   authorNameDraft,
   authorUrlDraft,
   onCancel,
@@ -4241,6 +4564,40 @@ function ReferenceImagePreviewOverlay({ imageFileName, onClose }: ReferenceImage
   const { t } = useLocale();
   const isVideo = isVideoMediaFile(imageFileName);
   const isAudio = isAudioMediaFile(imageFileName);
+  const [feedback, setFeedback] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+  const feedbackTimer = useRef<number | null>(null);
+  /** 剪贴板复制只对图片有意义，视频/音频参考素材禁用该按钮。 */
+  const canCopyReference = !isVideo && !isAudio;
+
+  function showFeedback(tone: "error" | "success", text: string) {
+    setFeedback({ tone, text });
+    if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+    feedbackTimer.current = window.setTimeout(() => setFeedback(null), 2400);
+  }
+
+  useEffect(() => () => {
+    if (feedbackTimer.current) window.clearTimeout(feedbackTimer.current);
+  }, []);
+
+  async function handleCopyReference() {
+    if (!canCopyReference) return;
+    const result = await window.suyanApi.copyImage(imageFileName);
+    if (result.ok) {
+      showFeedback("success", t("已复制到剪贴板。"));
+      return;
+    }
+    showFeedback("error", t("复制失败：{message}", { message: result.error.message }));
+  }
+
+  async function handleExportReference() {
+    const result = await window.suyanApi.exportImage(imageFileName);
+    if (!result.ok) {
+      showFeedback("error", t("导出失败：{message}", { message: result.error.message }));
+      return;
+    }
+    if (result.data.canceled) return;
+    showFeedback("success", t("已导出文件。"));
+  }
 
   function handlePreviewVideoRef(element: HTMLVideoElement | null) {
     if (!element) {
@@ -4279,14 +4636,47 @@ function ReferenceImagePreviewOverlay({ imageFileName, onClose }: ReferenceImage
       className="app-window-overlay z-[60] flex items-center justify-center bg-foreground/70 p-6 backdrop-blur-sm"
       onClick={onClose}
     >
-      <button
-         aria-label={t("关闭预览")}
-        className="absolute right-4 top-4 inline-flex size-9 items-center justify-center rounded-full bg-panel/90 text-foreground shadow-elevated outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-primary/40"
-        type="button"
-        onClick={onClose}
-      >
-        <X size={18} />
-      </button>
+      <div className="absolute right-4 top-4 z-10 flex items-center gap-2" onClick={(event) => event.stopPropagation()}>
+        <IconTooltipButton
+          ariaLabel={t("复制到剪贴板")}
+          disabled={!canCopyReference}
+          icon={<Copy size={16} />}
+          label={t("复制到剪贴板")}
+          size="md"
+          tooltipAlign="center"
+          tooltipPlacement="below"
+          variant="panel"
+          onClick={() => void handleCopyReference()}
+        />
+        <IconTooltipButton
+          ariaLabel={t("导出到本地")}
+          icon={<Download size={16} />}
+          label={t("导出到本地")}
+          size="md"
+          tooltipAlign="center"
+          tooltipPlacement="below"
+          variant="panel"
+          onClick={() => void handleExportReference()}
+        />
+        <button
+          aria-label={t("关闭预览")}
+          className="inline-flex size-9 items-center justify-center rounded-full border border-border bg-panel/90 text-foreground shadow-elevated outline-none transition-colors hover:bg-panel focus-visible:ring-2 focus-visible:ring-primary/40"
+          type="button"
+          onClick={onClose}
+        >
+          <X size={18} />
+        </button>
+      </div>
+      {feedback ? (
+        <p
+          className={`pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-2 text-xs font-medium shadow-elevated ${
+            feedback.tone === "error" ? "bg-danger text-danger-foreground" : "bg-panel/95 text-foreground"
+          }`}
+          role="status"
+        >
+          {feedback.text}
+        </p>
+      ) : null}
       {isVideo ? (
         <video
            aria-label={t("参考素材预览")}

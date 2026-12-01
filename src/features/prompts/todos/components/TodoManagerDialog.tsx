@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Archive, ArchiveRestore, Check, CheckCheck, Circle, Download, FileText, FolderKanban, GripVertical, ListPlus, ListTodo, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/Button";
@@ -7,7 +7,7 @@ import { useLocale } from "@/components/LocaleProvider";
 import type { CreateTodoProjectInput, CreateTodoTaskInput, PromptEntry, TodoImportCandidate, TodoPriority, TodoProject, TodoStatus, TodoTask, UpdateTodoProjectInput, UpdateTodoTaskInput } from "../../types";
 import { CAPSULE_TONES } from "@/components/ui/capsuleTones";
 import { getPromptColor } from "../../utils/promptColors";
-import { getTodoProjectColor, priorityLabel, statusLabel } from "../utils/todoProgress";
+import { getTodoProjectColor, priorityLabel, statusLabel, sortTodoTasksForProject } from "../utils/todoProgress";
 import { filterTodoTasks, type TodoFilter } from "../utils/todoFilters";
 import { collectTodoTagSuggestions, getTodoTagTone, pruneTodoTagSelection } from "../utils/todoTags";
 import { TodoTagCapsules } from "./TodoTagCapsules";
@@ -21,6 +21,8 @@ import { TodoProjectTemplateDialog } from "./TodoProjectTemplateDialog";
 import { getTodoProjectCardGridClassName } from "../utils/todoCardSizing";
 import { parseTodoQuickInput, splitTodoQuickInput } from "../utils/todoQuickInput";
 import { localDateKey, toDateTimeInput, toIsoDateTime } from "../utils/todoDate";
+
+import { useRevealCreatedItem } from "../../hooks/useRevealCreatedItem";
 
 type Props = {
   tasks: TodoTask[];
@@ -43,6 +45,7 @@ type Props = {
   embedded?: boolean;
   initialProjectId?: string;
   hideQuickAdd?: boolean;
+  createdTaskId?: string | null;
   actionRequest?: TodoManagerActionRequest;
   onActionRequestHandled?: () => void;
 };
@@ -72,10 +75,13 @@ type TaskInput = {
   tagIds?: string[];
 };
 
-export function TodoManagerDialog({ tasks, projects, promptEntries = [], isBusy, initialPrompt, onClose, onCreateTask, onUpdateTask, onDeleteTask, onArchiveTask, onCompleteTask, onBatchUpdateTasks, onBatchDeleteTasks, onCreateProject, onUpdateProject, onDeleteProject, onReorderProjects, embedded = false, initialProjectId = "all", hideQuickAdd = false, actionRequest, onActionRequestHandled }: Props) {
+export function TodoManagerDialog({ tasks, projects, promptEntries = [], isBusy, initialPrompt, onClose, onCreateTask, onUpdateTask, onDeleteTask, onArchiveTask, onCompleteTask, onBatchUpdateTasks, onBatchDeleteTasks, onCreateProject, onUpdateProject, onDeleteProject, onReorderProjects, embedded = false, initialProjectId = "all", hideQuickAdd = false, createdTaskId, actionRequest, onActionRequestHandled }: Props) {
   const { t } = useLocale();
   const [filter, setFilter] = useState<TodoFilter>("all");
   const [query, setQuery] = useState("");
+  const taskResultsRef = useRef<HTMLDivElement | null>(null);
+  const [localCreatedTaskId, setLocalCreatedTaskId] = useState<string | null>(null);
+  const taskCreationId = createdTaskId ?? localCreatedTaskId;
   const [projectId, setProjectId] = useState(initialProjectId);
   const [editor, setEditor] = useState<TodoTask | null | undefined>(initialPrompt ? null : undefined);
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
@@ -96,6 +102,22 @@ export function TodoManagerDialog({ tasks, projects, promptEntries = [], isBusy,
   const todayCount = filterTodoTasks(tasks, "today").length;
   const dayCount = filterTodoTasks(tasks, "date", "", "all", undefined, [], dayKey).length;
   const visibleTaskIds = useMemo(() => visibleTasks.map((task) => task.id), [visibleTasks]);
+  useRevealCreatedItem(taskResultsRef, taskCreationId, visibleTaskIds);
+
+  useEffect(() => {
+    if (!taskCreationId) return;
+    setFilter("all");
+    setQuery("");
+    setProjectId("all");
+    setActiveTags([]);
+  }, [taskCreationId]);
+
+  async function createTaskAndReveal(input: CreateTodoTaskInput) {
+    const task = await onCreateTask(input);
+    if (task) setLocalCreatedTaskId(task.id);
+    return task;
+  }
+
   const allVisibleSelected = visibleTaskIds.length > 0 && visibleTaskIds.every((id) => selectedTaskIds.has(id));
 
   useEffect(() => {
@@ -165,9 +187,9 @@ export function TodoManagerDialog({ tasks, projects, promptEntries = [], isBusy,
     setQuickTitle("");
     setQuickAdding(true);
     try {
-      for (const title of titles) {
-        const parsed = parseTodoQuickInput(title);
-        const created = await onCreateTask({ ...parsed, projectId: projectId === "all" ? undefined : projectId });
+      for (const detail of titles) {
+        const parsed = parseTodoQuickInput(detail);
+        const created = await createTaskAndReveal({ ...parsed, projectId: projectId === "all" ? undefined : projectId });
         if (!created) break;
       }
     } finally {
@@ -217,13 +239,13 @@ export function TodoManagerDialog({ tasks, projects, promptEntries = [], isBusy,
           {selectedTaskIds.size ? <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2"><span className="mr-1 text-xs font-medium text-primary">{t("已选 {count} 项", { count: selectedTaskIds.size })}</span><Button disabled={isBusy} icon={<CheckCheck size={14} />} size="sm" onClick={() => void updateSelected({ status: "completed", progress: 100, completedAt: new Date().toISOString() })}>{t("完成")}</Button><Button disabled={isBusy} icon={<ArchiveRestore size={14} />} size="sm" onClick={() => void updateSelected({ status: "in-progress", progress: 0, completedAt: undefined })}>{t("恢复")}</Button><Button disabled={isBusy} icon={<Archive size={14} />} size="sm" onClick={() => void updateSelected({ archived: true })}>{t("归档")}</Button><Button disabled={isBusy} icon={<Trash2 size={14} />} size="sm" variant="danger" onClick={() => void deleteSelected()}>{t("删除")}</Button><Button icon={<Download size={14} />} size="sm" onClick={() => setExportOpen(true)}>{t("导出所选")}</Button>{copyNotice ? <span className="ml-1 text-xs text-primary">{copyNotice}</span> : null}</div> : null}
         </div>
         {projectManagerOpen ? <ProjectManager projects={projects} isBusy={isBusy} onCreate={onCreateProject} onUpdate={onUpdateProject} onDelete={onDeleteProject} onReorder={onReorderProjects} /> : null}
-        <div className="p-4 min-[720px]:p-5">
+        <div ref={taskResultsRef} className="p-4 min-[720px]:p-5">
           {visibleTasks.length === 0 ? <div className="flex min-h-40 items-center justify-center rounded-xl border border-dashed border-border text-sm text-muted">{t("暂无符合条件的事项")}</div> : <div className={getTodoProjectCardGridClassName(projectGroups.length)}>{projectGroups.map(({ project, tasks: groupTasks }, index) => <ProjectTaskCard key={project?.id ?? "unassigned"} project={project} projectIndex={index} tasks={groupTasks} promptEntries={promptEntries} isBusy={isBusy} selectedTaskIds={selectedTaskIds} onToggleSelect={toggleTaskSelection} onEdit={(task) => setEditor(task)} onDelete={onDeleteTask} onArchive={onArchiveTask} onComplete={onCompleteTask} onRestore={(id) => onUpdateTask(id, { status: "in-progress", progress: 0 })} onUpdateTask={onUpdateTask} onResize={project ? (size) => onUpdateProject(project.id, { cardWidth: size.width, cardHeight: size.height }) : undefined} />)}</div>}
         </div>
       </div>
-      {editor !== undefined ? <TodoTaskEditor task={editor} tasks={tasks} projects={projects} initialPrompt={initialPrompt} tagSuggestions={tagSuggestions} isBusy={isBusy} onClose={() => setEditor(undefined)} onCreate={onCreateTask} onUpdate={onUpdateTask} /> : null}
-      {importOpen ? <TodoImportDialog tasks={tasks} isBusy={isBusy} onClose={() => setImportOpen(false)} onImport={(candidates) => importCandidates(candidates, tasks, projects, onCreateTask, onCreateProject)} /> : null}
-      {projectTemplateOpen ? <TodoProjectTemplateDialog isBusy={isBusy} onClose={() => setProjectTemplateOpen(false)} onCreateProject={onCreateProject} onCreateTask={onCreateTask} /> : null}
+      {editor !== undefined ? <TodoTaskEditor task={editor} tasks={tasks} projects={projects} initialPrompt={initialPrompt} tagSuggestions={tagSuggestions} isBusy={isBusy} onClose={() => setEditor(undefined)} onCreate={createTaskAndReveal} onUpdate={onUpdateTask} /> : null}
+      {importOpen ? <TodoImportDialog tasks={tasks} isBusy={isBusy} onClose={() => setImportOpen(false)} onImport={(candidates) => importCandidates(candidates, tasks, projects, createTaskAndReveal, onCreateProject)} /> : null}
+      {projectTemplateOpen ? <TodoProjectTemplateDialog isBusy={isBusy} onClose={() => setProjectTemplateOpen(false)} onCreateProject={onCreateProject} onCreateTask={createTaskAndReveal} /> : null}
     </>
   );
 
@@ -310,7 +332,7 @@ function buildProjectGroups(tasks: TodoTask[], projects: TodoProject[]): Array<{
 }
 
 function sortTasks(tasks: TodoTask[]): TodoTask[] {
-  return [...tasks].sort((left, right) => Number(left.status === "completed") - Number(right.status === "completed") || left.orderKey.localeCompare(right.orderKey, "zh-CN"));
+  return sortTodoTasksForProject(tasks);
 }
 
 function ProjectTaskCard({ project, projectIndex, tasks, promptEntries, isBusy, selectedTaskIds, onToggleSelect, onEdit, onDelete, onArchive, onComplete, onRestore, onUpdateTask, onResize }: { project?: TodoProject; projectIndex: number; tasks: TodoTask[]; promptEntries: PromptEntry[]; isBusy: boolean; selectedTaskIds: Set<string>; onToggleSelect: (id: string) => void; onEdit: (task: TodoTask) => void; onDelete: (id: string) => void; onArchive: (id: string) => void; onComplete: (id: string) => void; onRestore: (id: string) => void; onUpdateTask: (id: string, patch: any) => Promise<unknown>; onResize?: (size: { width?: number; height: number }) => void | Promise<unknown> }) {
@@ -344,7 +366,7 @@ function TodoTaskRow({ task, project, promptEntries, isBusy, selected, onToggleS
     if (nextTitle !== task.title) void onUpdateTask(task.id, { title: nextTitle });
   }
 
-  return <div className={`group border-b px-1.5 py-2.5 transition-colors last:border-b-0 ${selected ? "bg-primary-soft/35" : task.status === "completed" ? "bg-primary-soft/15 text-muted" : "hover:bg-background/70"}`}>
+  return <div data-created-item-id={task.id} className={`group border-b px-1.5 py-2.5 transition-colors last:border-b-0 ${selected ? "bg-primary-soft/35" : task.status === "completed" ? "bg-primary-soft/15 text-muted" : "hover:bg-background/70"}`}>
     <div className="flex min-w-0 items-start gap-2"><input aria-label={t("选择事项 {title}", { title: task.title })} checked={selected} className="mt-1 size-4 shrink-0 accent-primary" type="checkbox" onChange={onToggleSelect} /><button aria-label={task.status === "completed" ? t("恢复事项") : t("标记完成")} className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border ${task.status === "completed" ? "border-primary bg-primary text-primary-foreground" : "border-border text-muted hover:border-primary hover:text-primary"}`} type="button" onClick={task.status === "completed" ? onRestore : onComplete}>{task.status === "completed" ? <Check size={14} /> : <Circle size={14} />}</button><div className="min-w-0 flex-1">{editingTitle ? <input aria-label={t("编辑事项标题 {title}", { title: task.title })} autoFocus className="h-8 w-full min-w-0 rounded-md border border-primary bg-panel px-2 text-sm outline-none" value={draftTitle} onChange={(event) => setDraftTitle(event.target.value)} onBlur={commitTitle} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commitTitle(); } if (event.key === "Escape") { setDraftTitle(task.title); setEditingTitle(false); } if (event.key === "Backspace" && draftTitle.length === 0) onDelete(); }} /> : <button className={`block max-w-full truncate text-left text-sm font-medium hover:text-primary ${task.status === "completed" ? "line-through decoration-primary/70" : ""}`} type="button" onClick={onEdit} onDoubleClick={(event) => { event.stopPropagation(); setEditingTitle(true); }}>{task.title}</button>}<p className="mt-0.5 truncate text-[11px] text-muted" title={linked.join("、")}>{project?.name ?? t("未分配项目")}{task.parentId ? ` · ${t("子事项")}` : ""}{task.subtaskIds?.length ? ` · ${t("{count} subtasks", { count: task.subtaskIds.length })}` : ""}{linked.length ? ` · ${linked.slice(0, 2).join("、")}${linked.length > 2 ? ` ${t("and {count} more ideas", { count: linked.length })}` : ` ${t("ideas")}`}` : ""}</p></div><div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100"><button aria-label={t("编辑事项")} className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-primary-soft hover:text-foreground" title={t("编辑")} type="button" onClick={onEdit}><Pencil size={14} /></button><button aria-label={t("归档事项")} className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-primary-soft hover:text-foreground" title={t("归档")} type="button" disabled={isBusy} onClick={onArchive}><Archive size={14} /></button><button aria-label={t("删除事项")} className="flex size-7 items-center justify-center rounded-md text-muted hover:bg-danger-soft hover:text-danger" title={t("删除")} type="button" disabled={isBusy} onClick={onDelete}><Trash2 size={14} /></button></div></div>
     {task.tagIds.length ? <div className="mt-1.5 flex min-w-0 items-center gap-2 pl-9 min-[520px]:pl-[4.75rem]"><TodoTagCapsules tags={task.tagIds} /></div> : null}
     <TodoTaskQuickEdit task={task} isBusy={isBusy} onUpdateTask={onUpdateTask} />

@@ -1,3 +1,4 @@
+import { compareTodoTasksNewestFirst } from "./todoOrder";
 import type { PromptColorId, TodoProgressWidget, TodoProject, TodoStatus, TodoTask } from "../../types";
 import { getPromptColor, PROMPT_CARD_COLORS } from "../../utils/promptColors";
 import { getTodoDeadlineAt, getWidgetDateRange, taskDueInRange, type TodoDateRange } from "./todoDate";
@@ -17,7 +18,7 @@ export function sortTodoTasksForProject(tasks: readonly TodoTask[]): TodoTask[] 
     const leftCompleted = left.status === "completed" ? 1 : 0;
     const rightCompleted = right.status === "completed" ? 1 : 0;
     if (leftCompleted !== rightCompleted) return leftCompleted - rightCompleted;
-    return left.orderKey.localeCompare(right.orderKey, "zh-CN") || left.createdAt.localeCompare(right.createdAt);
+    return compareTodoTasksNewestFirst(left, right);
   });
 }
 

@@ -14,20 +14,49 @@ async function fileHash(file) {
 }
 
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.length !== 0 && (args.length !== 2 || args[0] !== "--collect" || !args[1] || args[1].startsWith("--"))) {
+    throw new Error("参数错误：仅支持无参数构建，或 --collect <release-next 内的已完成构建目录>。");
+  }
+  const collectDir = args.length === 2 ? path.resolve(args[1]) : null;
   if (process.platform !== "win32" || process.arch !== "x64") throw new Error("此脚本需要 Windows x64 构建环境。");
   const sourceDir = process.env.SUYAN_COMPONENT_RELEASE_DIR;
-  if (!sourceDir || !fs.existsSync(sourceDir)) throw new Error("请通过 SUYAN_COMPONENT_RELEASE_DIR 指定签名组件备份目录。");
+  if (!sourceDir || !fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
+    throw new Error("请通过 SUYAN_COMPONENT_RELEASE_DIR 指定签名组件备份目录。");
+  }
   const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "Z");
-  // Collect an explicitly selected completed build after re-verifying both editions.
-  // This mode never rebuilds or mutates an existing build directory's app payload.
-  const collectDir = process.argv[2] === "--collect" && process.argv[3] ? path.resolve(process.argv[3]) : null;
-  if (collectDir && !collectDir.startsWith(path.join(projectRoot, "release-next") + path.sep)) {
-    throw new Error("仅允许收集 release-next 内的构建目录。");
+  // Collection must select a real completed-build directory, not a path or junction outside release-next.
+  if (collectDir) {
+    const relative = path.relative(projectRoot, collectDir).split(path.sep).join("/").toLowerCase();
+    if (!relative.startsWith("release-next/")) throw new Error("仅允许收集 release-next 内的构建目录。");
+    if (!fs.existsSync(collectDir) || !fs.statSync(collectDir).isDirectory()) throw new Error("待收集的构建目录不存在。");
+    const realRelative = path.relative(fs.realpathSync(projectRoot), fs.realpathSync(collectDir)).split(path.sep).join("/").toLowerCase();
+    if (!realRelative.startsWith("release-next/")) throw new Error("待收集目录不能通过符号链接或 junction 指向 release-next 之外。");
   }
-  const buildDir = collectDir || fs.mkdtempSync(path.join(projectRoot, "release-next", `editions-${stamp}-`));
-  const deliveryDir = path.join(projectRoot, "release", `素言-v${pkg.version}-四版本-${stamp}`);
+  // Keep the fixed upload directory and the no-overwrite gate before any cleanup or new build work.
+  const deliveryRoot = path.join(projectRoot, "release", "素言-各个版本");
+  const deliveryDir = path.join(deliveryRoot, "素言-v" + pkg.version);
   if (fs.existsSync(deliveryDir)) throw new Error("交付目录已存在，请勿覆盖已有发布产物。");
+  // Experience QA must pass before cleanup or creation of any release artifact.
+  const experienceResult = spawnSync(process.execPath, [path.join(__dirname, "check-release-experience.cjs")], {
+    cwd: projectRoot, stdio: "inherit", windowsHide: true,
+  });
+  if (experienceResult.error || experienceResult.status !== 0) {
+    throw experienceResult.error || new Error("版本交付前体验质检失败：" + experienceResult.status);
+  }
+  // Both build and --collect run cleanup only after all input and delivery gates have passed.
+  const cleanupResult = spawnSync(process.execPath, [path.join(__dirname, "cleanup-version-artifacts.cjs")], {
+    cwd: projectRoot,
+    stdio: "inherit",
+    windowsHide: true,
+  });
+  if (cleanupResult.error || cleanupResult.status !== 0) {
+    throw cleanupResult.error || new Error(`版本交付前清理失败：${cleanupResult.status}`);
+  }
+  const stageRoot = path.join(projectRoot, "release-next");
+  if (!collectDir) fs.mkdirSync(stageRoot, { recursive: true });
+  const buildDir = collectDir || fs.mkdtempSync(path.join(stageRoot, "editions-" + stamp + "-"));
   const artifacts = [];
   const verification = [];
   for (const edition of ["lite", "full"]) {
@@ -51,7 +80,7 @@ async function main() {
       artifacts.push({ name, file, bytes: fs.statSync(file).size, sha256: await fileHash(file) });
     }
   }
-  fs.mkdirSync(deliveryDir);
+  fs.mkdirSync(deliveryDir, { recursive: true });
   for (const artifact of artifacts) fs.copyFileSync(artifact.file, path.join(deliveryDir, artifact.name));
   fs.writeFileSync(path.join(deliveryDir, "SHA256SUMS.txt"), artifacts.map((a) => `${a.sha256}  ${a.name}`).join("\n") + "\n", "utf8");
   fs.writeFileSync(path.join(deliveryDir, "verification.json"), JSON.stringify(verification, null, 2) + "\n", "utf8");
@@ -70,4 +99,5 @@ async function main() {
   console.log(JSON.stringify({ deliveryDir, buildDir, artifacts }, null, 2));
 }
 
+module.exports = { main };
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });

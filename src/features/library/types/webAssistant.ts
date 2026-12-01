@@ -10,6 +10,10 @@ import { IMAGE_GEN_SITE_RECOMMENDATIONS } from "./recommendationSites";
 
 /** 兼容旧类型：自定义入口仍用该字面量作为 target id。 */
 export const WEB_ASSISTANT_CUSTOM_ID = "自定义" as const;
+export const WEB_ASSISTANT_GALLERY_URL = "https://guliacer.ggff.net/#/gallery";
+
+/** Independent blockers: closing a page guide cannot dismiss an application modal. */
+export type WebAssistantVisibilityScope = "content" | "application";
 
 /**
  * 用户要求从网页助手目录移除的站点（按注册域匹配）。
@@ -63,6 +67,7 @@ const SITE_PARTITION_SLUGS: Record<string, string> = {
   "chatgpt.com": "chatgpt",
   "doubao.com": "doubao",
   "chat.qwen.ai": "qwen",
+  "qwenwork.cn": "qwenwork",
   "yuanbao.tencent.com": "yuanbao",
   "yiyan.baidu.com": "yiyan",
   "chatglm.cn": "chatglm",
@@ -125,7 +130,7 @@ function officialTitleOf(domain: string, fallback: string): string {
 }
 
 /**
- * 扁平站点目录：资源推荐生图分类去重后的条目。
+ * 扁平站点目录：资源推荐生图分类去重后的条目，以及网页助手专属站点。
  * 同一注册域只保留一条；标题用官方短名。
  */
 export const WEB_ASSISTANT_SITES: WebAssistantSiteEntry[] = (() => {
@@ -144,6 +149,12 @@ export const WEB_ASSISTANT_SITES: WebAssistantSiteEntry[] = (() => {
       domain,
     });
   }
+  sites.push({
+    id: "qwenwork",
+    title: "千问办公",
+    url: "https://qwenwork.cn/campaign/referral/invite/QQ2ZWK6Y4Q3HMFFVXNHHMUY6UY?variant=general&utm_source=share",
+    domain: "qwenwork.cn",
+  });
   return sites;
 })();
 
@@ -186,6 +197,8 @@ export type WebAssistantPrepareInput = {
   platform: WebAssistantTargetId;
   customUrl?: string | null;
   reload?: boolean;
+  /** Keep the Gallery SPA and its detail/scroll state alive during this application session. */
+  preserveSession?: boolean;
 };
 
 /** @deprecated 仅给仍引用旧平台列表的测试/兼容代码保留。 */

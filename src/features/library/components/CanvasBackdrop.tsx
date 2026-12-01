@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { AppLogoMark } from "@/components/ui/AppLogoMark";
+import galleryGalaxyBackground from "../assets/canvas-galaxy.webp";
+import canvasPainterAnimation from "../assets/canvas-painter.gif";
+import canvasPainterStill from "../assets/canvas-painter-still.png";
+import canvasPainterViewingAnimation from "../assets/canvas-painter-viewing.gif";
+import canvasPainterViewingStill from "../assets/canvas-painter-viewing-still.png";
 import { useAccountUser } from "@/features/account/store/useAccountStore";
 import { CanvasPointerField } from "./CanvasPointerField";
 import { CanvasFlowAtmosphere } from "./CanvasFlowAtmosphere";
+import { CanvasStarField } from "./CanvasStarField";
 import type { CanvasAtmosphereTone } from "../utils/canvasGeneration";
 
 export const canvasRevealDurationMs = 1500;
@@ -118,13 +124,27 @@ export function CanvasMotionBackdrop({
     return () => document.removeEventListener("visibilitychange", syncVisibility);
   }, []);
 
+  const painterIsViewing = mode === "result" || mode === "reveal";
+  const painterAnimation = painterIsViewing ? canvasPainterViewingAnimation : canvasPainterAnimation;
+  const painterStill = painterIsViewing ? canvasPainterViewingStill : canvasPainterStill;
+
   return (
     <div className={`canvas-backdrop ${className ?? ""}`} data-canvas-mode={mode} data-canvas-tone={tone} data-motion-paused={paused}>
       <div className="canvas-background-layers" aria-hidden="true">
+        <div className="canvas-galaxy-sky">
+          <img alt="" draggable={false} src={galleryGalaxyBackground} />
+        </div>
         <div className="canvas-studio-surface" />
         <CanvasFlowAtmosphere generating={mode === "thinking" || mode === "busy"} />
         <div className="canvas-focus-halo" />
+        <CanvasStarField />
         <CanvasCreationCore mode={mode} />
+        <div className="canvas-painter" data-painter-state={painterIsViewing ? "viewing" : "painting"} data-testid="canvas-painter">
+          <picture className="canvas-painter__picture">
+            <source media="(prefers-reduced-motion: reduce)" srcSet={painterStill} />
+            <img alt="" className="canvas-painter__figure" draggable={false} src={painterAnimation} />
+          </picture>
+        </div>
         {mode === "empty" ? <CanvasBlankParticles /> : null}
         {mode === "thinking" || mode === "busy" ? <CanvasPromptParticleField keywords={keywords} mode={mode} /> : null}
         {mode === "busy" ? <CanvasFormationField /> : null}

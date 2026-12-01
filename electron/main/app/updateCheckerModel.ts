@@ -35,28 +35,40 @@ export function normalizeVersion(input: string): string {
 }
 
 export function compareSemver(leftInput: string, rightInput: string): number {
-  const leftParts = normalizeVersion(leftInput)
-    .split(/[.+-]/)
-    .map((part) => Number.parseInt(part, 10));
-  const rightParts = normalizeVersion(rightInput)
-    .split(/[.+-]/)
-    .map((part) => Number.parseInt(part, 10));
-  const length = Math.max(leftParts.length, rightParts.length);
-
-  for (let index = 0; index < length; index += 1) {
-    const leftValue = Number.isFinite(leftParts[index]) ? leftParts[index] : 0;
-    const rightValue = Number.isFinite(rightParts[index]) ? rightParts[index] : 0;
-
-    if (leftValue > rightValue) {
-      return 1;
-    }
-
-    if (leftValue < rightValue) {
-      return -1;
-    }
+  const parse = (input: string) => {
+    const value = normalizeVersion(input).split("+")[0];
+    const separator = value.indexOf("-");
+    const core = (separator < 0 ? value : value.slice(0, separator)).split(".").map((part) => Number.parseInt(part, 10) || 0);
+    const prerelease = separator < 0 ? [] : value.slice(separator + 1).split(".");
+    return { core, prerelease };
+  };
+  const left = parse(leftInput);
+  const right = parse(rightInput);
+  for (let i = 0; i < Math.max(left.core.length, right.core.length); i += 1) {
+    const a = left.core[i] ?? 0;
+    const b = right.core[i] ?? 0;
+    if (a !== b) return a > b ? 1 : -1;
   }
-
+  if (left.prerelease.length === 0 && right.prerelease.length === 0) return 0;
+  if (left.prerelease.length === 0) return 1;
+  if (right.prerelease.length === 0) return -1;
+  for (let i = 0; i < Math.max(left.prerelease.length, right.prerelease.length); i += 1) {
+    const a = left.prerelease[i];
+    const b = right.prerelease[i];
+    if (a === b) continue;
+    if (a === undefined) return -1;
+    if (b === undefined) return 1;
+    const numericA = /^\d+$/.test(a);
+    const numericB = /^\d+$/.test(b);
+    if (numericA && numericB) return Number(a) > Number(b) ? 1 : -1;
+    if (numericA !== numericB) return numericA ? -1 : 1;
+    return a > b ? 1 : -1;
+  }
   return 0;
+}
+
+function isStableReleaseVersion(version: string): boolean {
+  return /^\d+\.\d+\.\d+(?:\+[0-9A-Za-z.-]+)?$/.test(version);
 }
 
 export function parseGithubLatestReleaseJson(payload: unknown): RemoteReleaseInfo | null {
@@ -66,7 +78,7 @@ export function parseGithubLatestReleaseJson(payload: unknown): RemoteReleaseInf
 
   const record = payload as Record<string, unknown>;
   const tagName = typeof record.tag_name === "string" ? record.tag_name.trim() : "";
-  if (!tagName) {
+  if (!tagName || record.draft === true || record.prerelease === true || !isStableReleaseVersion(normalizeVersion(tagName))) {
     return null;
   }
 
@@ -90,28 +102,27 @@ export function parseGithubLatestReleaseJson(payload: unknown): RemoteReleaseInf
 }
 
 export function parseGithubReleasesAtom(xml: string): RemoteReleaseInfo | null {
-  const entryMatch = xml.match(/<entry\b[\s\S]*?<\/entry>/i);
-  if (!entryMatch) {
-    return null;
+  let latest: RemoteReleaseInfo | null = null;
+  for (const match of xml.matchAll(/<entry\b[\s\S]*?<\/entry>/gi)) {
+    const entry = match[0];
+    const title = extractXmlTag(entry, "title");
+    const link = extractAtomLink(entry) ?? extractXmlTag(entry, "id");
+    const updated = extractXmlTag(entry, "updated") ?? extractXmlTag(entry, "published");
+    const tag = link?.match(/\/releases\/tag\/([^/?#]+)/i)?.[1];
+    let version: string | null;
+    try { version = tag ? normalizeVersion(decodeURIComponent(tag)) : extractVersionToken(title ?? ""); }
+    catch { continue; }
+    if (!version || !isStableReleaseVersion(version)) continue;
+    const release: RemoteReleaseInfo = {
+      version,
+      releaseName: title,
+      releaseUrl: link && /^https?:\/\//i.test(link) ? link : SUYAN_GITHUB_RELEASES_URL + "/tag/v" + version,
+      publishedAt: updated,
+      source: "github-atom",
+    };
+    if (!latest || compareSemver(release.version, latest.version) > 0) latest = release;
   }
-
-  const entry = entryMatch[0];
-  const title = extractXmlTag(entry, "title");
-  const link = extractAtomLink(entry) ?? extractXmlTag(entry, "id");
-  const updated = extractXmlTag(entry, "updated") ?? extractXmlTag(entry, "published");
-  const version = extractVersionToken(title ?? "") ?? extractVersionToken(link ?? "");
-
-  if (!version) {
-    return null;
-  }
-
-  return {
-    version: normalizeVersion(version),
-    releaseName: title,
-    releaseUrl: link && /^https?:\/\//i.test(link) ? link : `${SUYAN_GITHUB_RELEASES_URL}/tag/v${normalizeVersion(version)}`,
-    publishedAt: updated,
-    source: "github-atom",
-  };
+  return latest;
 }
 
 export function buildUpdateCheckResult(

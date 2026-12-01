@@ -1,7 +1,7 @@
 ﻿import path from "node:path";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig } from "vitest/config";
+import { defineConfig } from "vite";
 
 export default defineConfig({
   base: "./",
@@ -24,14 +24,11 @@ export default defineConfig({
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
-  },
-  test: {
-    include: ["tests/unit/**/*.{test,spec}.{js,ts,jsx,tsx}"],
-    exclude: [
-      "**/node_modules/**",
-      "**/node_modules.recovery-*/**",
-      "**/dist*/**",
-      "**/release*/**",
-    ],
+    rollupOptions: {
+      input: {
+        main: path.resolve(__dirname, "index.html"),
+        voiceStatus: path.resolve(__dirname, "voice-status.html"),
+      },
+    },
   },
 });

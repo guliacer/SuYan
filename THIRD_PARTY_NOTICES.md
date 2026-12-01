@@ -188,3 +188,11 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 ## Microsoft Visual C++ Runtime
 
 The official Real-ESRGAN Windows component includes `vcomp140.dll`. This file is distributed under the Microsoft Visual C++ Redistributable license terms supplied by Microsoft: https://visualstudio.microsoft.com/license-terms/
+
+## Local speech recognition models
+
+The optional local ASR models are downloaded on demand and are not embedded in the installer.
+
+- `sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23`: Apache-2.0, https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23
+- `sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03`: Apache-2.0, https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03
+- `sherpa-onnx-node` / `sherpa-onnx-win-x64`: Apache-2.0, https://github.com/k2-fsa/sherpa-onnx

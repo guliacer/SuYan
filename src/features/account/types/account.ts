@@ -44,6 +44,8 @@ export type AccountLoginMethod = AccountLoginProviderId | "device";
 export type AccountOAuthPrompt = "consent" | "login" | "select_account";
 
 export interface AccountOAuthStartOptions {
+  /** Unified registration remains inside the original OIDC transaction. */
+  screenHint?: "signup";
   mode?: "browser" | "device";
   prompt?: AccountOAuthPrompt;
   /** 邮箱提示，仅作为非敏感账号标识传给 Guli Identity。 */
@@ -89,7 +91,7 @@ export type AccountStatus =
 
 export type AccountOAuthPurpose = "login" | "link";
 
-/** OAuth 完成后，用户决定把哪一份资料写入当前 Guli Identity 账户。 */
+/** Optional profile merge choices; routine sign-in uses the identity account profile directly. */
 export type AccountProfileSource = "current" | "new" | "custom";
 
 export interface AccountOAuthProfileSelection {
@@ -121,7 +123,7 @@ export interface AccountUser {
   identities?: AccountIdentity[];
 }
 
-/** OAuth 已完成身份验证，但必须由用户确认后才能切换本地登录态。 */
+/** Optional post-authorization confirmation data, used only by explicit account-link/profile flows. */
 export interface AccountOAuthConfirmation {
   user: AccountUser;
   provider: AccountProviderId;
@@ -150,7 +152,7 @@ export interface AccountPublicStatus {
   loginProvider?: AccountLoginProviderId | null;
   /** 退出登录后仍保留的非敏感提示，不用于恢复或授权会话。 */
   lastLoginMethod?: AccountLoginMethod | null;
-  /** OAuth 回调完成后的待确认身份；确认前不会写入本地登录态。 */
+  /** Optional authorization follow-up; ordinary login callbacks establish the local session directly. */
   pendingOAuthConfirmation?: AccountOAuthConfirmation | null;
   /** 仅用于回调失败时的瞬时 UI 提示，不包含凭据。 */
   error?: { code: string; message: string };
@@ -216,6 +218,7 @@ export const ACCOUNT_ERROR_CODES = {
   OAUTH_EXPIRED: "ACCOUNT_OAUTH_EXPIRED",
   OAUTH_STATE_INVALID: "ACCOUNT_OAUTH_STATE_INVALID",
   OAUTH_PROVIDER_ERROR: "ACCOUNT_OAUTH_PROVIDER_ERROR",
+  OAUTH_OFFLINE_ACCESS_REQUIRED: "ACCOUNT_OAUTH_OFFLINE_ACCESS_REQUIRED",
   PROVIDER_UNAVAILABLE: "ACCOUNT_PROVIDER_UNAVAILABLE",
   OAUTH_SERVICE_UNAVAILABLE: "ACCOUNT_OAUTH_SERVICE_UNAVAILABLE",
   ALREADY_LINKED: "ACCOUNT_ALREADY_LINKED",

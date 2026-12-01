@@ -1,6 +1,6 @@
 {
   "name": "suyan",
-  "version": "0.4.4",
+  "version": "0.4.6",
   "private": false,
   "author": {
     "name": "guliacer",
@@ -19,16 +19,18 @@
     "typecheck": "pnpm typecheck:renderer && pnpm typecheck:electron",
     "typecheck:renderer": "tsc -p tsconfig.json --noEmit",
     "typecheck:electron": "tsc -p tsconfig.electron.json --noEmit",
-    "test": "vitest run",
+    "cleanup:version-artifacts": "node scripts/cleanup-version-artifacts.cjs",
     "package:win": "node scripts/clean-dist.cjs && node node_modules/vite/bin/vite.js build && node scripts/clean-dist.cjs dist-electron && node node_modules/typescript/bin/tsc -p tsconfig.electron.json && node scripts/build-rust-core.cjs && node package-win.cjs",
     "package:win:release": "node scripts/package-win-release.cjs",
     "package:win:editions": "node scripts/package-win-editions.cjs",
     "components:sign-nsfw": "node scripts/components/sign-nsfw-release.cjs sign",
+    "components:sign-asr": "node scripts/components/sign-asr-release.cjs sign",
     "protect:electron": "node scripts/obfuscate-electron.cjs dist-electron",
     "check:secrets": "node scripts/check-no-secrets.cjs",
     "check:empty-shell": "node scripts/check-empty-shell.cjs",
     "check:release-notes": "node scripts/check-release-notes.cjs",
-    "check:release-notes:remote": "node scripts/check-release-notes.cjs --remote"
+    "check:release-notes:remote": "node scripts/check-release-notes.cjs --remote",
+    "check:release-experience": "node scripts/check-release-experience.cjs"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",
@@ -42,6 +44,8 @@
     "react": "19.2.7",
     "react-dom": "19.2.7",
     "sharp": "0.35.4",
+    "sherpa-onnx-node": "2.0.2",
+    "uiohook-napi": "1.5.5",
     "zustand": "5.0.14"
   },
   "devDependencies": {
@@ -56,8 +60,7 @@
     "javascript-obfuscator": "5.4.7",
     "tailwindcss": "4.3.2",
     "typescript": "6.0.3",
-    "vite": "8.1.3",
-    "vitest": "4.1.9"
+    "vite": "8.1.3"
   },
   "build": {
     "appId": "local.suyan",

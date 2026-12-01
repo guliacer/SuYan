@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from "react";
-import { Check, CheckCircle2, Download, ExternalLink, LoaderCircle, X } from "lucide-react";
+import { Check, CheckCircle2, Download, ExternalLink, LoaderCircle } from "lucide-react";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/Button";
 import { RotatingLoadingTip } from "@/components/ui/RotatingLoadingTip";
@@ -45,7 +45,7 @@ export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
   const isHandoffComplete = stage === "handed-off";
   const progressStyle = { "--upgrade-complete": `${completedPercent}%` } as CSSProperties;
 
-  async function savePreference(patch: { automaticCheck?: boolean; ignoredVersion?: string | null }) {
+  async function savePreference(patch: { ignoredVersion: string | null }) {
     setIsBusy(true);
     setErrorMessage(null);
 
@@ -54,7 +54,7 @@ export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
       const current = currentResult.ok
         ? currentResult.data
         : { automaticCheck: true, ignoredVersion: null };
-      const result = await window.suyanApi.saveAppUpdatePreferences({ ...current, ...patch });
+      const result = await window.suyanApi.saveAppUpdatePreferences({ ...current, ...patch, automaticCheck: true });
       if (!result.ok) {
         setErrorMessage(result.error.message || t("保存更新提醒设置失败，请稍后重试。"));
         return false;
@@ -212,7 +212,7 @@ export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
               {t("下次提醒")}
             </Button>
             <Button
-              disabled={isBusy}
+              disabled={isBusy || !update.latestVersion}
               onClick={() => {
                 void savePreference({ ignoredVersion: update.latestVersion }).then((saved) => {
                   if (saved) onClose();
@@ -223,19 +223,9 @@ export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
               {t("忽略此版本")}
             </Button>
           </div>
-          <button
-            className="inline-flex items-center justify-center gap-1 py-1 text-xs text-muted transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-            disabled={isBusy}
-            type="button"
-            onClick={() => {
-              void savePreference({ automaticCheck: false }).then((saved) => {
-                if (saved) onClose();
-              });
-            }}
-          >
-            <X size={13} />
-            {t("永久不提示更新")}
-          </button>
+          <p className="text-center text-xs leading-5 text-muted">
+            {t("仅忽略 v{version}；后续版本仍会提醒。", { version: update.latestVersion ?? "" })}
+          </p>
         </div>
       </div>
     </AppDialog>

@@ -1,3 +1,4 @@
+import type { VoiceInputDestination, VoiceInputStatus } from "./voiceInput";
 import type { TagOrganizationPreview, TagOrganizationRequest } from "../features/library/types/tagKnowledge";
 import type { WeatherCity, WeatherForecast, WeatherPromptClaim, WeatherSettings, SaveWeatherSettingsInput } from "./weather";
 import type { TodoCalendarSettings, TodoCalendarChange, TodoHolidayResult } from "./todoCalendar";
@@ -38,6 +39,7 @@ import type {
   WebAssistantBounds,
   WebAssistantPrepareInput,
   WebAssistantTargetId,
+  WebAssistantVisibilityScope,
 } from "../features/library/types/webAssistant";
 import type { ProxyDetectionData, ProxySettings, ProxyTestData } from "../features/library/types/proxy";
 import type {
@@ -107,6 +109,25 @@ import type {
 export type IpcResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: { code: string; message: string } };
+
+/** Only current edited text and a local item id cross IPC; credentials stay in main. */
+export type GallerySubmissionInput = {
+  itemId: string;
+  title: string;
+  prompt: string;
+  negativePrompt: string;
+};
+
+export type GallerySubmissionResult = {
+  submissionId: string;
+  status: "pending";
+};
+
+export type VoiceInputShortcutPreferences = {
+  shortcut: string;
+  /** Whether a user-defined shortcut has been persisted. */
+  configured: boolean;
+};
 
 /** 账号条目的明文视图（密码解密后仅在内存中存在）。 */
 export type PromptAccountReadData = {
@@ -216,7 +237,9 @@ export type ExternalLibraryWatchData = {
 export type ExternalLibrarySyncData = {
   library: LibraryFile;
   roots: LibraryRoot[];
-  rootId: string;
+  rootId: string | null;
+  /** Gallery imports explicitly request opening the material browser. */
+  source?: "gallery";
   importedCount: number;
   missingCount: number;
   renamedCount: number;
@@ -406,6 +429,14 @@ export type FfmpegInstallProgress = {
   message: string;
 };
 
+export type AsrModelId = "zipformer-14m-int8" | "zipformer-ctc-zh-int8-2025";
+
+export type AsrInstallProgress = {
+  modelId: AsrModelId;
+  percent: number;
+  phase: "download" | "verify" | "done";
+};
+
 export type GenerateVideoFramesData = {
   itemId: string;
   durationSec: number | null;
@@ -469,6 +500,15 @@ export type AppUpdatePreferences = {
   ignoredVersion: string | null;
 };
 
+export type RecommendationPreferences = {
+  hiddenUrls: string[];
+};
+
+export type AsrModelPaths = {
+  dropboxDir: string;
+  componentsDirs: string[];
+};
+
 export type SuyanApi = {
   /** Read-only native window capability, supplied by main through preload. */
   readonly windowMaterial?: "acrylic" | "fallback";
@@ -480,6 +520,8 @@ export type SuyanApi = {
   checkForUpdates: () => Promise<IpcResult<AppUpdateCheckData>>;
   readAppUpdatePreferences: () => Promise<IpcResult<AppUpdatePreferences>>;
   saveAppUpdatePreferences: (preferences: AppUpdatePreferences) => Promise<IpcResult<AppUpdatePreferences>>;
+  readRecommendationPreferences: () => Promise<IpcResult<RecommendationPreferences>>;
+  saveRecommendationPreferences: (preferences: RecommendationPreferences) => Promise<IpcResult<RecommendationPreferences>>;
   readAccelerationStatus: () => Promise<IpcResult<AppAccelerationStatus>>;
   saveAccelerationSettings: (settings: AppAccelerationSettings) => Promise<IpcResult<AppAccelerationStatus>>;
   readLibrary: () => Promise<IpcResult<LibraryFile>>;
@@ -532,6 +574,12 @@ export type SuyanApi = {
   deleteTodoWidget: (id: string) => Promise<IpcResult<TodoLibraryFile>>;
   reorderTodoWidgets: (ids: string[]) => Promise<IpcResult<TodoLibraryFile>>;
   readLibraryViewSettings: () => Promise<IpcResult<LibraryViewSettings>>;
+  readVoiceInputShortcutPreferences: () => Promise<IpcResult<VoiceInputShortcutPreferences>>;
+  saveVoiceInputShortcutPreferences: (preferences: VoiceInputShortcutPreferences) => Promise<IpcResult<VoiceInputShortcutPreferences>>;
+  setVoiceInputShortcutCaptureActive: (active: boolean) => void;
+  onVoiceInputHotkey: (callback: (destination: VoiceInputDestination) => void) => () => void;
+  publishVoiceInputStatus: (status: VoiceInputStatus) => void;
+  deliverVoiceInputText: (text: string, targetWindow: string | null) => Promise<IpcResult<{ pasted: boolean }>>;
   previewTagOrganization: () => Promise<IpcResult<TagOrganizationPreview>>;
   applyTagOrganization: (request: TagOrganizationRequest) => Promise<IpcResult<{ library: LibraryFile; settings: LibraryViewSettings }>>;
   undoTagOrganization: () => Promise<IpcResult<{ library: LibraryFile; settings: LibraryViewSettings }>>;
@@ -601,6 +649,7 @@ export type SuyanApi = {
     itemId: string,
     url: string,
   ) => Promise<IpcResult<AddVideoReferenceImageData>>;
+  submitToGallery: (input: GallerySubmissionInput) => Promise<IpcResult<GallerySubmissionResult>>;
   exportZip: (itemIds: string[], authorChoice?: ArchiveExportAuthorChoice) => Promise<IpcResult<ExportZipData>>;
   importZip: () => Promise<IpcResult<ImportZipData>>;
   readAiSettings: () => Promise<IpcResult<PublicAiProviderSettings>>;
@@ -640,7 +689,7 @@ export type SuyanApi = {
     platform?: WebAssistantTargetId,
     customUrl?: string | null,
   ) => Promise<IpcResult<{ visible: true }>>;
-  setWebAssistantVisibility: (visible: boolean) => Promise<IpcResult<{ visible: boolean }>>;
+  setWebAssistantVisibility: (visible: boolean, scope?: WebAssistantVisibilityScope) => Promise<IpcResult<{ visible: boolean }>>;
   /** 截取当前网页视图画面（JPEG data URL），供目录浮层在网页块上方展示时垫底。 */
   captureWebAssistant: (
     platform?: WebAssistantTargetId,
@@ -657,7 +706,7 @@ export type SuyanApi = {
     platform: WebAssistantTargetId,
     options?: { title?: string | null; prompt?: string | null; customUrl?: string | null } | null,
   ) => Promise<IpcResult<ImportImagesData>>;
-  hideWebAssistant: (platform?: WebAssistantTargetId) => Promise<IpcResult<{ visible: false }>>;
+  hideWebAssistant: (platform?: WebAssistantTargetId, customUrl?: string | null) => Promise<IpcResult<{ visible: false }>>;
   disposeWebAssistant: () => Promise<IpcResult<{ disposed: true }>>;
   readWeatherSettings: () => Promise<IpcResult<WeatherSettings>>;
   claimWeatherPrompt: () => Promise<IpcResult<WeatherPromptClaim>>;
@@ -732,6 +781,27 @@ export type SuyanApi = {
   /** 仅删除应用 userData/components 中受管的 FFmpeg，不触碰系统 PATH。 */
   removeFfmpegComponent: () => Promise<IpcResult<{ removed: boolean }>>;
   onFfmpegInstallProgress: (callback: (progress: FfmpegInstallProgress) => void) => () => void;
+  /** 本地语音模型：状态、选择、安装（在线/网盘手动导入）、删除与转写。 */
+  asrModels: () => Promise<IpcResult<{
+    selected: AsrModelId;
+    models: Array<{
+      id: AsrModelId;
+      label: string;
+      detail: string;
+      approxBytes: number;
+      installed: boolean;
+      /** 实际命中的模型目录；未安装为 null。便携版与安装版路径不同。 */
+      installedDir: string | null;
+    }>;
+    paths: AsrModelPaths;
+  }>>;
+  asrSelectModel: (modelId: AsrModelId) => Promise<IpcResult<{ modelId: AsrModelId }>>;
+  asrInstallModel: (modelId: AsrModelId) => Promise<IpcResult<{ installed: boolean }>>;
+  asrImportModel: (modelId: AsrModelId) => Promise<IpcResult<{ canceled: boolean }>>;
+  asrRemoveModel: (modelId: AsrModelId) => Promise<IpcResult<{ removed: boolean }>>;
+  asrTranscribe: (payload: { modelId?: AsrModelId; wav: ArrayBuffer | Uint8Array }) => Promise<IpcResult<{ text: string }>>;
+  asrOpenDropbox: () => Promise<IpcResult<{ path: string }>>;
+  onAsrInstallProgress: (callback: (progress: AsrInstallProgress) => void) => () => void;
   minimizeWindow: () => Promise<IpcResult<{ minimized: true }>>;
   toggleMaximizeWindow: () => Promise<IpcResult<{ maximized: boolean }>>;
   resizeWindow: (edge: import("./windowResize").WindowResizeEdge | null, point?: { x: number; y: number }) => Promise<IpcResult<Record<string, never>>>;

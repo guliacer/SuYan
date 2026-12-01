@@ -1,9 +1,17 @@
 import { useLayoutEffect, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 
-type Props = { anchorRef: RefObject<HTMLElement | null>; children: ReactNode; label: string; onClose: () => void; width?: number };
+type Props = {
+  anchorRef: RefObject<HTMLElement | null>;
+  children: ReactNode;
+  label: string;
+  onClose: () => void;
+  width?: number;
+  /** 菜单形态：收紧内边距与圆角，让菜单项自行承担行高与 hover 底色。 */
+  compact?: boolean;
+};
 /** Fixed portal popovers remain visible inside clipped and scrolling workspaces. */
-export function AnchoredPopover({ anchorRef, children, label, onClose, width = 320 }: Props) {
+export function AnchoredPopover({ anchorRef, children, label, onClose, width = 320, compact = false }: Props) {
   const panel = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: 8, top: 8, ready: false });
   useLayoutEffect(() => {
@@ -24,10 +32,18 @@ export function AnchoredPopover({ anchorRef, children, label, onClose, width = 3
   }, [anchorRef, width]);
   useEffect(() => {
     function pointer(event: PointerEvent) { if (!panel.current?.contains(event.target as Node) && !anchorRef.current?.contains(event.target as Node)) onClose(); }
-    function keyboard(event: KeyboardEvent) { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onClose(); anchorRef.current?.focus(); } }
+    // Esc 必须在捕获阶段消费：宿主页面（如大图查看器）同样在 document 上监听 Esc 并会关闭整个页面，
+    // 冒泡阶段的两个监听器无法互相阻止，浮层必须先手拦下并阻断后续派发。
+    function keyboard(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      onClose();
+      anchorRef.current?.focus();
+    }
     document.addEventListener("pointerdown", pointer);
-    document.addEventListener("keydown", keyboard);
-    return () => { document.removeEventListener("pointerdown", pointer); document.removeEventListener("keydown", keyboard); };
+    document.addEventListener("keydown", keyboard, true);
+    return () => { document.removeEventListener("pointerdown", pointer); document.removeEventListener("keydown", keyboard, true); };
   }, [anchorRef, onClose]);
-  return createPortal(<div ref={panel} role="dialog" aria-label={label} className="fixed z-[300] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border border-border bg-panel p-4 text-foreground shadow-elevated" style={{ width, left: position.left, top: position.top, visibility: position.ready ? "visible" : "hidden" }}>{children}</div>, document.body);
+  return createPortal(<div ref={panel} role="dialog" aria-label={label} className={`fixed z-[300] max-h-[calc(100dvh-1rem)] max-w-[calc(100vw-1rem)] overflow-y-auto border border-border bg-panel text-foreground shadow-elevated ${compact ? "rounded-xl p-1.5" : "rounded-2xl p-4"}`} style={{ width, left: position.left, top: position.top, visibility: position.ready ? "visible" : "hidden" }}>{children}</div>, document.body);
 }

@@ -1,3 +1,4 @@
+import { getGuideCompletionAfterOnboarding } from "../utils/releaseExperience";
 import { create } from "zustand";
 import {
   errorStatus,
@@ -178,6 +179,7 @@ import {
   normalizeSidebarEntryVisibility,
 } from "../utils/sidebarEntries";
 import type { PromptViewSettings } from "../../prompts/types";
+import { normalizePromptDetailEditorHeight } from "../../prompts/utils/promptViewSettings";
 import type { AppLanguage } from "../../../types/locale";
 import { defaultAppLanguage } from "../../../types/locale";
 import { defaultVisualLifeSettings, normalizeVisualLifeSettings, type VisualLifeSettings } from "../utils/visualLife";
@@ -210,6 +212,7 @@ let aiSettingsFullSaveInFlight = 0;
 let canvasDraftSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let materialBrowserScrollSaveTimer: ReturnType<typeof setTimeout> | null = null;
 let workspaceWidthSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let promptDetailEditorHeightSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 function saveLibraryViewSettingsSerialized(
   settings: LibraryViewSettings,
@@ -230,6 +233,8 @@ function saveLibraryViewSettingsSerialized(
       ...next,
       libraryDirectorySettings: current.libraryDirectorySettings,
       imageViewTransforms: current.imageViewTransforms,
+      // Returning from another module must not restore an older inspiration tab.
+      promptViewSettings: current.promptViewSettings,
     });
     if (result.ok) {
       confirmedLibraryDirectorySettings = normalizeLibraryDirectorySettings(result.data.libraryDirectorySettings);
@@ -240,6 +245,22 @@ function saveLibraryViewSettingsSerialized(
     () => undefined,
     () => undefined,
   );
+  return task;
+}
+
+/** Share the full read/merge/write transaction with other view-settings writers. */
+export function savePromptViewSettingsSerialized(
+  patch: Partial<PromptViewSettings>,
+): Promise<IpcResult<LibraryViewSettings>> {
+  const task = viewSettingsWriteChain.then(async () => {
+    const current = await window.suyanApi.readLibraryViewSettings();
+    if (!current.ok) return current;
+    return window.suyanApi.saveLibraryViewSettings({
+      ...current.data,
+      promptViewSettings: { ...current.data.promptViewSettings, ...patch },
+    });
+  });
+  viewSettingsWriteChain = task.then(() => undefined, () => undefined);
   return task;
 }
 
@@ -432,6 +453,8 @@ type LibraryState = {
   saveLibraryDirectorySettings: (settings: import("../utils/libraryDirectory").LibraryDirectorySettings) => Promise<boolean>;
   saveImageViewTransform: (itemId: string, transform: ImageViewTransform) => Promise<boolean>;
   saveMaterialBrowserScrollTop: (scrollTop: number) => void;
+  savePromptDetailEditorHeight: (height: number) => void;
+  flushPromptDetailEditorHeight: () => Promise<boolean>;
   gradeAllImagesForNsfw: (options?: { force?: boolean }) => Promise<void>;
   saveAiSettings: (settings: SaveAiProviderSettingsPayload) => Promise<boolean | string>;
   applyImportedAiSettings: (settings: PublicAiProviderSettings) => void;
@@ -704,13 +727,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   networkMaterialImportMode: "download",
   promptLexicons: null,
   promptViewSettings: {
+    libraryFilters: null,
     sidebarMode: "expanded",
     sidebarWidth: 220,
     viewMode: "grid",
-    sortMode: "updated",
+    sortMode: "created",
     cardDensity: "comfortable",
     todoSidebarVisible: false,
     todoSidebarWidth: 280,
+    promptDetailEditorHeight: null,
+    promptDetailEditorHeightCustomized: false,
   },
   categoryTaxonomy: null,
   categoryInbox: [],
@@ -1424,6 +1450,41 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     }, 220);
   },
 
+  savePromptDetailEditorHeight: (height) => {
+    const nextHeight = normalizePromptDetailEditorHeight(height);
+    if (nextHeight === get().promptViewSettings.promptDetailEditorHeight) {
+      return;
+    }
+
+    set({
+      promptViewSettings: {
+        ...get().promptViewSettings,
+        promptDetailEditorHeight: nextHeight,
+        promptDetailEditorHeightCustomized: true,
+      },
+      statusMessage: null,
+    });
+
+    if (promptDetailEditorHeightSaveTimer) {
+      clearTimeout(promptDetailEditorHeightSaveTimer);
+    }
+
+    promptDetailEditorHeightSaveTimer = setTimeout(() => {
+      promptDetailEditorHeightSaveTimer = null;
+      void persistPromptDetailEditorHeight(set, get);
+    }, 450);
+  },
+
+  flushPromptDetailEditorHeight: () => {
+    if (!promptDetailEditorHeightSaveTimer) {
+      return Promise.resolve(true);
+    }
+
+    clearTimeout(promptDetailEditorHeightSaveTimer);
+    promptDetailEditorHeightSaveTimer = null;
+    return persistPromptDetailEditorHeight(set, get);
+  },
+
   saveSidebarEntryVisibility: async (entryId, visible) => {
     const currentVisibility = get().sidebarEntryVisibility;
     const nextVisibility = normalizeSidebarEntryVisibility({
@@ -1478,49 +1539,26 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
   completeFeatureOnboarding: async (version) => {
-    const normalizedVersion = version.trim();
-    if (!normalizedVersion || get().featureGuideVersion === normalizedVersion) {
-      return true;
-    }
-
+    const normalizedVersion = version.trim().replace(/^v/i, "");
+    if (!normalizedVersion || get().featureGuideVersion === normalizedVersion) return true;
     const previousVersion = get().featureGuideVersion;
-    set({ featureGuideVersion: normalizedVersion });
-    const result = await saveLibraryViewSettingsSerialized(
-      buildLibraryViewSettings(get(), { featureGuideVersion: normalizedVersion }),
-    );
-
-    if (result.ok) {
-      syncLibraryViewSettings(set, result.data);
-      return true;
-    }
-
-    set({
-      featureGuideVersion: previousVersion,
-      statusMessage: errorStatus(result.error.code, result.error.message),
-    });
+    const previousCompleted = get().featureGuideCompleted;
+    const nextCompleted = getGuideCompletionAfterOnboarding(previousCompleted, previousVersion, normalizedVersion);
+    set({ featureGuideVersion: normalizedVersion, featureGuideCompleted: nextCompleted });
+    const result = await saveLibraryViewSettingsSerialized(buildLibraryViewSettings(get(), { featureGuideVersion: normalizedVersion, featureGuideCompleted: nextCompleted }));
+    if (result.ok) { syncLibraryViewSettings(set, result.data); return true; }
+    set({ featureGuideVersion: previousVersion, featureGuideCompleted: previousCompleted, statusMessage: errorStatus(result.error.code, result.error.message) });
     return false;
   },
 
   resetFeatureGuides: async () => {
     const currentCompleted = get().featureGuideCompleted;
-    if (currentCompleted.length === 0) {
-      return true;
-    }
-
-    set({ featureGuideCompleted: [] });
-    const result = await saveLibraryViewSettingsSerialized(
-      buildLibraryViewSettings(get(), { featureGuideCompleted: [] }),
-    );
-
-    if (result.ok) {
-      syncLibraryViewSettings(set, result.data);
-      return true;
-    }
-
-    set({
-      featureGuideCompleted: currentCompleted,
-      statusMessage: errorStatus(result.error.code, result.error.message),
-    });
+    const previousVersion = get().featureGuideVersion;
+    if (currentCompleted.length === 0 && previousVersion === null) return true;
+    set({ featureGuideCompleted: [], featureGuideVersion: null });
+    const result = await saveLibraryViewSettingsSerialized(buildLibraryViewSettings(get(), { featureGuideCompleted: [], featureGuideVersion: null }));
+    if (result.ok) { syncLibraryViewSettings(set, result.data); return true; }
+    set({ featureGuideCompleted: currentCompleted, featureGuideVersion: previousVersion, statusMessage: errorStatus(result.error.code, result.error.message) });
     return false;
   },
 
@@ -4852,6 +4890,24 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   },
 
 }));
+
+function persistPromptDetailEditorHeight(
+  set: (partial: Partial<LibraryState>) => void,
+  get: () => LibraryState,
+): Promise<boolean> {
+  return saveLibraryViewSettingsSerialized(buildLibraryViewSettings(get()))
+    .then((result) => {
+      if (!result.ok) {
+        set({ statusMessage: errorStatus(result.error.code, result.error.message) });
+        return false;
+      }
+      return true;
+    })
+    .catch(() => {
+      set({ statusMessage: errorStatus("VIEW_SETTINGS_SAVE_FAILED", "提示词编辑框高度自动保存失败，请稍后重试。") });
+      return false;
+    });
+}
 
 function buildLibraryViewSettings(
   state: LibraryState,

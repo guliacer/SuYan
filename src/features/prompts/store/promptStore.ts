@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { useLibraryStore } from "../../library/store/useLibraryStore";
+import { savePromptViewSettingsSerialized, useLibraryStore } from "../../library/store/useLibraryStore";
 import type {
   PromptCategoryDeleteInput, PromptCategoryInput, PromptCategoryUpdate, PromptClipboardCreateInput,
   PromptClipboardPayload, PromptCopyInput, PromptInput, PromptLibraryFile, PromptReorderInput,
@@ -7,9 +7,12 @@ import type {
   PromptLibraryExportResult, PromptLibraryImportResult,
 } from "../types";
 import { normalizeGithubProject } from "../utils/githubProject";
+import { normalizePromptDetailEditorSettings } from "../utils/promptViewSettings";
+import { normalizePromptLibraryFilters, readLegacyPromptLibraryFilters } from "../utils/promptLibraryPrefs";
 
 type PromptStore = PromptLibraryFile & {
   isLoading: boolean;
+  hasLoaded: boolean;
   isSaving: boolean;
   error: string | null;
   load: () => Promise<void>;
@@ -38,7 +41,21 @@ type PromptStore = PromptLibraryFile & {
 };
 
 const initialFile: PromptLibraryFile = { schemaVersion: 2, updatedAt: "", entries: [], categories: [] };
-const defaultViewSettings: PromptViewSettings = { sidebarMode: "expanded", sidebarWidth: 220, viewMode: "grid", sortMode: "updated", cardDensity: "comfortable", todoSidebarVisible: false, todoSidebarWidth: 280 };
+let viewSettingsRevision = 0;
+let viewSettingsSavesInFlight = 0;
+
+const defaultViewSettings: PromptViewSettings = {
+  libraryFilters: null,
+  sidebarMode: "expanded",
+  sidebarWidth: 220,
+  viewMode: "grid",
+  sortMode: "created",
+  cardDensity: "comfortable",
+  todoSidebarVisible: false,
+  todoSidebarWidth: 280,
+  promptDetailEditorHeight: null,
+  promptDetailEditorHeightCustomized: false,
+};
 
 async function applyResult(
   set: (patch: Partial<PromptStore>) => void,
@@ -59,9 +76,10 @@ async function applyResult(
   }
 }
 
-export const usePromptStore = create<PromptStore>((set) => ({
+export const usePromptStore = create<PromptStore>((set, get) => ({
   ...initialFile,
   isLoading: false,
+  hasLoaded: false,
   isSaving: false,
   error: null,
   viewSettings: defaultViewSettings,
@@ -74,7 +92,7 @@ export const usePromptStore = create<PromptStore>((set) => ({
         set({ error: result.error.message, isLoading: false });
         return;
       }
-    set({ ...normalizePromptFileForRender(result.data), isLoading: false });
+    set({ ...normalizePromptFileForRender(result.data), isLoading: false, hasLoaded: true });
     } catch {
       set({ error: "无法读取灵感创作。", isLoading: false });
     }
@@ -135,23 +153,43 @@ export const usePromptStore = create<PromptStore>((set) => ({
     }
   },
   loadViewSettings: async () => {
-    const result = await window.suyanApi.readLibraryViewSettings();
-    if (result.ok) {
+    // Reopening while a click is saving must keep the optimistic current tab.
+    if (viewSettingsSavesInFlight > 0) return;
+    const revision = viewSettingsRevision;
+    try {
+      const result = await window.suyanApi.readLibraryViewSettings();
+      if (revision !== viewSettingsRevision || viewSettingsSavesInFlight > 0) return;
+      if (!result.ok) { set({ error: result.error.message }); return; }
       const viewSettings = normalizePromptViewSettings(result.data.promptViewSettings);
       set({ viewSettings });
       useLibraryStore.setState({ promptViewSettings: viewSettings });
+      if (viewSettings.libraryFilters === null) {
+        const legacyFilters = readLegacyPromptLibraryFilters();
+        if (legacyFilters) await get().saveViewSettings({ libraryFilters: legacyFilters });
+      }
+    } catch {
+      if (revision === viewSettingsRevision) set({ error: "读取灵感页面设置失败，请重试。" });
     }
   },
   saveViewSettings: async (patch) => {
-    const result = await window.suyanApi.readLibraryViewSettings();
-    if (!result.ok) { set({ error: result.error.message }); return; }
-    const next = { ...result.data.promptViewSettings, ...patch };
-    const saved = await window.suyanApi.saveLibraryViewSettings({ ...result.data, promptViewSettings: next });
-    if (saved.ok) {
-      const viewSettings = normalizePromptViewSettings(saved.data.promptViewSettings);
-      set({ viewSettings });
-      useLibraryStore.setState({ promptViewSettings: viewSettings });
-    } else set({ error: saved.error.message });
+    const revision = ++viewSettingsRevision;
+    viewSettingsSavesInFlight += 1;
+    const viewSettings = normalizePromptViewSettings({ ...get().viewSettings, ...patch });
+    set({ viewSettings, error: null });
+    useLibraryStore.setState({ promptViewSettings: viewSettings });
+    try {
+      const saved = await savePromptViewSettingsSerialized(patch);
+      // Older saves must not replace a newer click that is still queued.
+      if (revision !== viewSettingsRevision) return;
+      if (!saved.ok) { set({ error: saved.error.message }); return; }
+      const confirmed = normalizePromptViewSettings(saved.data.promptViewSettings);
+      set({ viewSettings: confirmed });
+      useLibraryStore.setState({ promptViewSettings: confirmed });
+    } catch {
+      if (revision === viewSettingsRevision) set({ error: "保存灵感页面设置失败，请重试。" });
+    } finally {
+      viewSettingsSavesInFlight -= 1;
+    }
   },
 }));
 
@@ -212,6 +250,7 @@ function normalizePromptViewSettings(input: unknown): PromptViewSettings {
   const sidebarMode = source.sidebarMode === "compact" ? "compact" : "expanded";
   const cardDensity = source.cardDensity === "compact" ? "compact" : "comfortable";
   return {
+    libraryFilters: source.libraryFilters == null ? null : normalizePromptLibraryFilters(source.libraryFilters),
     sidebarMode,
     sidebarWidth: typeof source.sidebarWidth === "number" && Number.isFinite(source.sidebarWidth)
       ? Math.min(420, Math.max(180, Math.round(source.sidebarWidth)))
@@ -223,5 +262,6 @@ function normalizePromptViewSettings(input: unknown): PromptViewSettings {
     todoSidebarWidth: typeof source.todoSidebarWidth === "number" && Number.isFinite(source.todoSidebarWidth)
       ? Math.min(380, Math.max(220, Math.round(source.todoSidebarWidth)))
       : defaultViewSettings.todoSidebarWidth,
+    ...normalizePromptDetailEditorSettings(source),
   };
 }

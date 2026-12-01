@@ -1,5 +1,5 @@
 import { getDisplayableImagePath } from "./library/photoshopImage";
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, shell, type IpcMainEvent } from "electron";
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, net, protocol, screen, session, shell, type IpcMainEvent } from "electron";
 import { release as osRelease } from "node:os";
 import { supportsWindowAcrylic } from "./window/windowMaterial";
 import fs from "node:fs/promises";
@@ -50,9 +50,18 @@ import {
   handleOAuthCallback,
   initializeAccount,
 } from "./account/accountService";
+import { ACCOUNT_ERROR_CODES, isAccountErrorCode } from "./account/errors";
 import { OAuthCallbackDispatcher } from "./account/oauth/oauthCallbackDispatcher";
 import { findOAuthDeeplink, isOAuthDeeplink } from "./account/oauth/oauthDeeplink";
+import {
+  findGalleryImportDeeplink,
+  isGalleryImportDeeplink,
+  runGalleryImport,
+} from "./library/galleryImportDeeplink";
 import { minimumWindowSize } from "./window/windowStateModel";
+import { createMainWindowActivator, restoreAndFocusMainWindow } from "./window/mainWindowActivation";
+import { registerWindowControls } from "./window/windowControls";
+import { acquireSingleInstanceForProfile } from "./app/singleInstanceProfile";
 import { resetFfmpegPathCache } from "./runtime/videoRuntime";
 import {
   ACCOUNT_AVATAR_PROTOCOL,
@@ -71,7 +80,12 @@ import {
   type UpscaleDropboxWatcher,
 } from "./upscale/upscaleDropbox";
 import { getUpscalePaths } from "./upscale/upscalePaths";
+import { shutdownAsrRuntime } from "./modules/asr/asrRuntime";
+import { initializeGlobalVoiceInputShortcut, shutdownGlobalVoiceInputShortcut, setVoiceInputShortcutCaptureActive } from "./app/voiceInputShortcutSettings";
+import { captureVoiceInputTargetWindow, shutdownVoiceInputKeyboardHook, pasteVoiceInputText } from "./app/voiceInputTextDelivery";
+import type { VoiceInputDestination, VoiceInputStatus } from "../../src/types/voiceInput";
 import { IpcChannelName } from "../shared/ipcChannels";
+import { normalizeVoiceInputTheme } from "../shared/voiceInputTheme";
 
 app.setName("素言");
 if (process.platform === "win32") {
@@ -89,14 +103,6 @@ function resolveWindowIconPath(): string | undefined {
   }
   const logoPath = path.join(app.getAppPath(), "build", "logo-source.png");
   return existsSync(logoPath) ? logoPath : undefined;
-}
-
-// Only one main process should own the UI. A second double-click must focus the
-// existing window instead of starting another invisible cold-start sequence.
-const hasSingleInstanceLock = app.requestSingleInstanceLock();
-if (!hasSingleInstanceLock) {
-  app.quit();
-  process.exit(0);
 }
 
 // Official installed / portable builds store library/settings under <root>\data.
@@ -136,7 +142,12 @@ if (appUserDataPreparation.reason === "not-writable") {
     app.exit(1);
   });
 } else {
-  app.setPath("userData", appUserDataPreparation.userDataPath);
+  // Electron keys the singleton to userData. Set the portable profile first so
+  // an isolated preview cannot steal the real portable application's lock.
+  if (!acquireSingleInstanceForProfile(app, appUserDataPreparation.userDataPath)) {
+    app.quit();
+    process.exit(0);
+  }
   // userData 重定向后清掉 ffmpeg 探测缓存：若引导期有过早期探测（旧 userData），
   // 直接命中旧路径会把已安装的按需组件误报为未安装。
   resetFfmpegPathCache();
@@ -253,12 +264,26 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let mainWindowRef: BrowserWindow | null = null;
+let mainWindowCreation: Promise<void> | null = null;
+const activateMainWindow = createMainWindowActivator({
+  getMainWindow: () => mainWindowRef,
+  canCreate: () => canStartApp && app.isReady(),
+  createWindow: () => createWindow(),
+  focusWindow: (window) => focusMainWindow(window),
+});
+let voiceStatusWindowRef: BrowserWindow | null = null;
+let lastVoiceInputStatus: VoiceInputStatus = {
+  phase: "idle", shortcut: "Alt+M", inputLevel: 0, preview: "", message: "", language: "zh-CN",
+};
+let lastVoiceInputToggleAt = 0;
 let queuedOAuthDeeplink = findOAuthDeeplink(process.argv);
+let queuedGalleryImportDeeplink = findGalleryImportDeeplink(process.argv);
 const oauthCallbackDispatcher = new OAuthCallbackDispatcher({
   handleCallback: handleOAuthCallback,
   onError: (error) => {
     broadcastAccountError(error);
-    logger.warn("account", "oauth-deeplink-failed", { message: String(error) });
+    const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+    logger.warn("account", "oauth-deeplink-failed", { code: isAccountErrorCode(code) ? code : ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR });
   },
   onSettled: () => focusMainWindow(),
 });
@@ -268,15 +293,7 @@ function focusMainWindow(window: BrowserWindow | null = mainWindowRef): void {
     return;
   }
 
-  if (window.isMinimized()) {
-    window.restore();
-  }
-
-  if (!window.isVisible()) {
-    window.show();
-  }
-
-  window.focus();
+  restoreAndFocusMainWindow(window);
   if (process.platform === "win32") {
     // Flash briefly so a second double-click is noticeable even if already focused.
     window.flashFrame(true);
@@ -313,35 +330,83 @@ function dispatchQueuedOAuthDeeplink(): void {
   }
 }
 
+/** 统一入口：把 suyan:// 深链分派给 OAuth 回调或 Gallery 分享包导入。 */
+function routeSuyanDeeplink(rawUrl: unknown): void {
+  if (isOAuthDeeplink(rawUrl)) {
+    routeOAuthDeeplink(rawUrl);
+    return;
+  }
+  if (isGalleryImportDeeplink(rawUrl)) {
+    routeGalleryImportDeeplink(rawUrl);
+  }
+}
+
+function routeGalleryImportDeeplink(rawUrl: string): void {
+  if (!app.isReady()) {
+    // 冷启动时窗口与素材库尚未就绪，先保留最新一条导入请求。
+    queuedGalleryImportDeeplink = rawUrl;
+    return;
+  }
+  void handleGalleryImportDeeplink(rawUrl);
+}
+
+async function handleGalleryImportDeeplink(rawUrl: string): Promise<void> {
+  logStartupEvent("app:gallery-import-deeplink");
+  await runGalleryImport(rawUrl);
+  await activateMainWindow();
+}
+
+function dispatchQueuedGalleryImportDeeplink(): void {
+  const deeplink = queuedGalleryImportDeeplink;
+  queuedGalleryImportDeeplink = null;
+  if (deeplink) {
+    routeGalleryImportDeeplink(deeplink);
+  }
+}
+
 // Register before app.whenReady so macOS does not lose a callback delivered
 // while the application is still creating its first window.
 app.on("open-url", (event, url) => {
   event.preventDefault();
-  routeOAuthDeeplink(url);
+  routeSuyanDeeplink(url);
 });
 
 app.on("second-instance", (_event, argv) => {
   logStartupEvent("app:second-instance");
-  const deeplink = Array.isArray(argv) ? findOAuthDeeplink(argv) : null;
+  const deeplink = Array.isArray(argv)
+    ? findOAuthDeeplink(argv) ?? findGalleryImportDeeplink(argv)
+    : null;
   if (deeplink) {
-    routeOAuthDeeplink(deeplink);
+    routeSuyanDeeplink(deeplink);
+    // OAuth focuses the desktop only after its final callback, not during continuation.
+    if (isOAuthDeeplink(deeplink)) return;
   }
-  const existing = mainWindowRef && !mainWindowRef.isDestroyed()
-    ? mainWindowRef
-    : BrowserWindow.getAllWindows().find((window) => !window.isDestroyed()) ?? null;
-
-  if (existing) {
-    focusMainWindow(existing);
-    return;
-  }
-
-  // Rare: lock held but no window (mid-quit or crash recovery). Create one.
-  if (app.isReady()) {
-    void createWindow();
-  }
+  void activateMainWindow().catch((error: unknown) => {
+    logger.error("window", "activation-failed", { message: String(error) });
+  });
 });
 
-async function createWindow(): Promise<void> {
+/** 只给主窗口的麦克风权限开绿灯；其它权限与其它 webContents 保持默认策略。 */
+function configureMicrophonePermission(target: BrowserWindow): void {
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    if (permission !== "media") {
+      callback(true);
+      return;
+    }
+    const mediaTypes = "mediaTypes" in details ? details.mediaTypes ?? [] : [];
+    callback(webContents === target.webContents && mediaTypes.every((type: string) => type === "audio"));
+  });
+}
+
+function createWindow(): Promise<void> {
+  if (mainWindowRef && !mainWindowRef.isDestroyed()) return Promise.resolve();
+  if (!mainWindowCreation) {
+    mainWindowCreation = buildMainWindow().finally(() => { mainWindowCreation = null; });
+  }
+  return mainWindowCreation;
+}
+
+async function buildMainWindow(): Promise<void> {
   logStartupEvent("window:create:start");
   const windowState = await readWindowState();
   logStartupEvent("window:state:read");
@@ -380,10 +445,14 @@ async function createWindow(): Promise<void> {
     },
   });
   mainWindowRef = mainWindow;
+  configureMicrophonePermission(mainWindow);
   logger.info("window", "material:configured", { material: nativeAcrylic ? "acrylic" : "css-fallback" });
   mainWindow.on("closed", () => {
     if (mainWindowRef === mainWindow) {
       mainWindowRef = null;
+      shutdownGlobalVoiceInputShortcut();
+      shutdownVoiceInputKeyboardHook();
+      if (voiceStatusWindowRef && !voiceStatusWindowRef.isDestroyed()) voiceStatusWindowRef.close();
     }
   });
 
@@ -673,6 +742,13 @@ async function serveFileWithRange(
   });
 }
 
+function renderDeeplinkPage(message: string, color: string): Response {
+  return new Response(
+    `<html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>素言</title></head><body style='background:#f6f5f1;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;color:${color}'><main style='padding:32px;text-align:center'><strong style='font-size:18px'>${message}</strong></main></body></html>`,
+    { headers: { "Content-Type": "text/html" } },
+  );
+}
+
 app.whenReady().then(async () => {
   if (!canStartApp) {
     // The unwritable-data-directory handler above owns the error dialog and exit.
@@ -782,15 +858,22 @@ app.whenReady().then(async () => {
   });
 
   protocol.handle("suyan", async (request) => {
+    if (isGalleryImportDeeplink(request.url)) {
+      const importResult = await runGalleryImport(request.url);
+      const importSucceeded = importResult.status === "succeeded";
+      return renderDeeplinkPage(
+        importSucceeded ? "导入完成，请回到素言查看。" : "导入未完成，请回到素言查看提示。",
+        importSucceeded ? "#176b45" : "#a63e3e",
+      );
+    }
+
     const callbackResult = await oauthCallbackDispatcher.dispatch(request.url);
     const callbackSucceeded = callbackResult.status === "succeeded";
     const pageMessage = callbackSucceeded
-      ? "身份验证完成，请回到素言确认登录。"
+      ? "登录成功，可返回素言。"
       : "登录未完成，请返回素言查看提示并重新尝试。";
     const pageColor = callbackSucceeded ? "#176b45" : "#a63e3e";
-    return new Response(`<html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>素言登录</title></head><body style='background:#f6f5f1;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;color:${pageColor}'><main style='padding:32px;text-align:center'><strong style='font-size:18px'>${pageMessage}</strong></main></body></html>`, {
-      headers: { "Content-Type": "text/html" },
-    });
+    return renderDeeplinkPage(pageMessage, pageColor);
   });
 
   protocol.handle("app-thumbnail", async (request) => {
@@ -860,6 +943,7 @@ app.whenReady().then(async () => {
   });
 
   registerIpcHandlers();
+  registerVoiceInputTransport();
   logStartupEvent("ipc:registered");
   void cleanupUpscaleCache()
     .then(({ removed }) => logger.info("upscale", "cache:cleaned", { removed }))
@@ -891,6 +975,10 @@ app.whenReady().then(async () => {
   }
 
   await createWindow();
+  // 窗口就绪后再处理冷启动的 Gallery 导入请求，确保导入结果能广播到界面。
+  dispatchQueuedGalleryImportDeeplink();
+  createVoiceStatusWindow();
+  await initializeGlobalVoiceInputShortcut(() => { void handleGlobalVoiceInputShortcut(); });
 
   try {
     await restoreExternalLibraryWatchers();
@@ -916,13 +1004,10 @@ app.whenReady().then(async () => {
     logger.warn("upscale-dropbox", "start-failed", { message: String(error) });
   }
 
-app.on("activate", () => {
-    const existing = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed()) ?? null;
-    if (existing) {
-      focusMainWindow(existing);
-      return;
-    }
-    void createWindow();
+  app.on("activate", () => {
+    void activateMainWindow().catch((error: unknown) => {
+      logger.error("window", "activation-failed", { message: String(error) });
+    });
   });
 });
 
@@ -982,51 +1067,129 @@ app.on("before-quit", () => {
   clearUpscaleSession();
   clearUpscaleOutputDirectories();
   void rustCoreRuntime.stop();
+  shutdownAsrRuntime();
+  shutdownGlobalVoiceInputShortcut();
+  shutdownVoiceInputKeyboardHook();
 });
 
-function registerWindowControls(window: BrowserWindow): void {
-  ipcMain.handle(ipcChannels.windowMinimize, () => {
-    window.minimize();
-    return { ok: true, data: { minimized: true } };
+function registerVoiceInputTransport(): void {
+  ipcMain.on(ipcChannels.voiceInputShortcutCaptureSet, (event, active: unknown) => {
+    if (event.sender !== mainWindowRef?.webContents) return;
+    setVoiceInputShortcutCaptureActive(active === true);
   });
 
-  ipcMain.handle(ipcChannels.windowMaximizeToggle, () => {
-    if (window.isMaximized()) {
-      window.unmaximize();
-      return { ok: true, data: { maximized: false } };
+  ipcMain.on(ipcChannels.voiceInputStatus, (event, payload: unknown) => {
+    if (event.sender !== mainWindowRef?.webContents || !payload || typeof payload !== "object") return;
+    const value = payload as Partial<VoiceInputStatus>;
+    const validPhases = new Set(["idle", "starting", "listening", "recognizing", "complete", "error"]);
+    if (typeof value.phase !== "string" || !validPhases.has(value.phase)) return;
+    lastVoiceInputStatus = {
+      phase: value.phase as VoiceInputStatus["phase"],
+      shortcut: typeof value.shortcut === "string" ? value.shortcut.slice(0, 40) : "",
+      inputLevel: typeof value.inputLevel === "number" ? Math.max(0, Math.min(1, value.inputLevel)) : 0,
+      preview: typeof value.preview === "string" ? value.preview.slice(0, 300) : "",
+      message: typeof value.message === "string" ? value.message.slice(0, 200) : "",
+      language: value.language === "en-US" ? "en-US" : "zh-CN",
+      theme: normalizeVoiceInputTheme(value.theme),
+    };
+    updateVoiceStatusWindow(lastVoiceInputStatus);
+  });
+
+  ipcMain.handle(ipcChannels.voiceInputTextDeliver, async (event, text: unknown, targetWindow: unknown) => {
+    if (event.sender !== mainWindowRef?.webContents) {
+      return { ok: false, error: { code: "VOICE_TEXT_SENDER_INVALID", message: "语音输入来源无效。" } };
     }
-    window.maximize();
-    return { ok: true, data: { maximized: true } };
-  });
-
-  ipcMain.handle(ipcChannels.windowClose, () => {
-    window.close();
-    return { ok: true, data: { closed: true } };
-  });
-
-  ipcMain.handle(ipcChannels.windowIsMaximized, () => {
-    return { ok: true, data: { maximized: window.isMaximized() } };
-  });
-
-  ipcMain.handle(ipcChannels.windowAlwaysOnTopToggle, () => {
-    const alwaysOnTop = !window.isAlwaysOnTop();
-    window.setAlwaysOnTop(alwaysOnTop);
-    return { ok: true, data: { alwaysOnTop } };
-  });
-
-  ipcMain.handle(ipcChannels.windowIsAlwaysOnTop, () => {
-    return { ok: true, data: { alwaysOnTop: window.isAlwaysOnTop() } };
-  });
-
-  window.on("maximize", () => {
-    if (!window.isDestroyed()) {
-      window.webContents.send(ipcChannels.windowMaximizeChange, true);
+    if (typeof text !== "string" || text.length > 20_000) {
+      return { ok: false, error: { code: "VOICE_TEXT_INVALID", message: "语音识别文本无效。" } };
     }
-  });
-
-  window.on("unmaximize", () => {
-    if (!window.isDestroyed()) {
-      window.webContents.send(ipcChannels.windowMaximizeChange, false);
+    const result = await pasteVoiceInputText(text, typeof targetWindow === "string" ? targetWindow : null);
+    if (!result.ok) {
+      const message = result.reason === "target-changed"
+        ? "输入位置已变化，文本没有粘贴。"
+        : "无法粘贴语音识别文本，请检查当前输入框。";
+      return { ok: false, error: { code: "VOICE_TEXT_DELIVERY_FAILED", message } };
     }
+    return { ok: true, data: { pasted: true } };
   });
+}
+
+function createVoiceStatusWindow(): void {
+  if (voiceStatusWindowRef && !voiceStatusWindowRef.isDestroyed()) return;
+  const window = new BrowserWindow({
+    width: 320,
+    height: 88,
+    show: false,
+    frame: false,
+    transparent: true,
+    backgroundColor: "#00000000",
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    closable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: false,
+    alwaysOnTop: true,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "../preload/voiceStatus.js"),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      devTools: !app.isPackaged,
+    },
+  });
+  voiceStatusWindowRef = window;
+  window.setAlwaysOnTop(true, "floating");
+  window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  window.on("closed", () => {
+    if (voiceStatusWindowRef === window) voiceStatusWindowRef = null;
+  });
+  window.webContents.once("did-finish-load", () => updateVoiceStatusWindow(lastVoiceInputStatus));
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const load = devUrl
+    ? window.loadURL(new URL("voice-status.html", devUrl.endsWith("/") ? devUrl : `${devUrl}/`).toString())
+    : window.loadFile(path.join(__dirname, "../../../dist/voice-status.html"));
+  void load.catch((error) => logger.warn("voice-input", "status-window-load-failed", { message: String(error) }));
+}
+
+function updateVoiceStatusWindow(status: VoiceInputStatus): void {
+  const window = voiceStatusWindowRef;
+  if (!window || window.isDestroyed()) return;
+  if (status.phase === "idle") {
+    if (window.isVisible()) window.hide();
+    return;
+  }
+
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const workArea = display.workArea;
+  const bounds = window.getBounds();
+  const x = Math.round(workArea.x + (workArea.width - bounds.width) / 2);
+  const y = Math.round(workArea.y + workArea.height - bounds.height - 18);
+  window.setPosition(x, y, false);
+  if (!window.isVisible()) window.showInactive();
+  if (!window.webContents.isLoading()) window.webContents.send(ipcChannels.voiceInputStatus, status);
+}
+
+async function handleGlobalVoiceInputShortcut(): Promise<void> {
+  const now = Date.now();
+  if (now - lastVoiceInputToggleAt < 260) return;
+  lastVoiceInputToggleAt = now;
+  const window = mainWindowRef;
+  if (!window || window.isDestroyed()) return;
+
+  const destinationKind: VoiceInputDestination["kind"] = window.isFocused() ? "application" : "external";
+  const targetWindow = await captureVoiceInputTargetWindow();
+  if (destinationKind === "external" && !targetWindow) {
+    updateVoiceStatusWindow({
+      ...lastVoiceInputStatus,
+      phase: "error",
+      message: "无法确认当前输入窗口，请重试。",
+    });
+    setTimeout(() => updateVoiceStatusWindow(lastVoiceInputStatus), 1800);
+    return;
+  }
+  const destination: VoiceInputDestination = { kind: destinationKind, targetWindow };
+  if (!window.isDestroyed()) window.webContents.send(ipcChannels.voiceInputHotkey, destination);
 }
