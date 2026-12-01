@@ -184,41 +184,6 @@ GitHub uses English asset filenames while the mirrors retain Chinese names; the 
 
 Run the installer and choose an installation directory, or extract the portable ZIP to a writable directory and run `素言.exe`. The app creates local `data\` and `logs\` folders on first launch. Before upgrading, quit SuYan and copy the complete existing `data\` folder outside the application directory; restore it after upgrading as needed.
 
-### Develop locally
-
-Requirements: Windows 10 / 11, Node.js, and pnpm 11.9.0.
-
-```powershell
-pnpm install
-pnpm dev
-```
-
-Useful checks:
-
-```powershell
-pnpm typecheck
-pnpm check:release-experience
-pnpm check:secrets
-pnpm check:empty-shell
-pnpm check:release-notes
-```
-
-Build the development Windows portable directory:
-
-```powershell
-pnpm package:win
-```
-
-Build installer and portable release artifacts:
-
-```powershell
-pnpm package:win:release
-```
-
-Release artifacts contain no personal data, logs, API keys, or account credentials. Full-component packages include only signed public runtime components under `data/components`. See [docs/Windows四版本打包.md](./docs/Windows四版本打包.md) for optional-component editions.
-
-Before pushing or creating a GitHub Release, `pnpm check:release-notes` must pass. Once the Release exists, also run `pnpm check:release-notes:remote` to confirm that the Chinese / English description matches the remote body.
-
 ## Data and privacy
 
 - Managed materials live under `data\library\`; logs live under `logs\`. External materials keep only relative indexes under registered roots.

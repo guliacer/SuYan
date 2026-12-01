@@ -185,41 +185,6 @@ GitHub 附件使用英文文件名，网盘保留中文名；四个程序包内�
 
 安装版按向导选择目录后启动；便携版解压到可写目录后运行 `素言.exe`。首次启动会在软件目录创建 `data\` 和 `logs\`。升级前请退出软件，将原目录中完整的 `data\` 文件夹复制到软件目录之外，升级后按需恢复。
 
-### 本地开发
-
-环境要求：Windows 10 / 11、Node.js、pnpm 11.9.0。
-
-```powershell
-pnpm install
-pnpm dev
-```
-
-常用检查命令：
-
-```powershell
-pnpm typecheck
-pnpm check:release-experience
-pnpm check:secrets
-pnpm check:empty-shell
-pnpm check:release-notes
-```
-
-开发阶段快速生成 Windows 便携目录：
-
-```powershell
-pnpm package:win
-```
-
-准备正式发布包时使用：
-
-```powershell
-pnpm package:win:release
-```
-
-发布包不包含个人数据、日志、API Key 或账户凭据；完整依赖版仅在 `data/components` 中携带已签名公共运行组件。四版本组件包的构建方式见 [docs/Windows四版本打包.md](./docs/Windows四版本打包.md)。
-
-推送或创建 GitHub Release 前，必须通过 `pnpm check:release-notes`；对应 Release 已存在时，再运行 `pnpm check:release-notes:remote`，确认中文 / English 描述与远程正文一致。
-
 ## 数据与隐私
 
 - 托管素材位于软件目录的 `data\library\`，日志位于 `logs\`；外链素材只保存已登记目录的相对索引，不复制或删除原文件。
