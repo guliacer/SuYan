@@ -1,5 +1,7 @@
 import { create } from "zustand";
 import type {
+  AccountCenterSnapshot,
+  AccountPublicStatus,
   AccountExternalProviderId,
   AccountLoginProviderId,
   AccountLoginMethod,
@@ -16,6 +18,7 @@ import type {
   EmailLoginInput,
   EmailRegisterInput,
 } from "../types/account";
+import type { FeedbackInboxSnapshot } from "../types/feedback";
 import { ACCOUNT_ERROR_CODES } from "../types/account";
 
 /**
@@ -32,6 +35,15 @@ export type AccountSubmittingAction =
   | "chooseAvatar" | "removeAvatar" | "unlinkIdentity" | "logout";
 
 type AccountState = {
+  identityVersion: number;
+  center: AccountCenterSnapshot | null;
+  centerLoading: boolean;
+  centerError: AccountActionError;
+  managementOpening: boolean;
+  feedbackInbox: FeedbackInboxSnapshot | null;
+  feedbackInboxLoading: boolean;
+  feedbackInboxError: AccountActionError;
+  feedbackMessageReadingId: string | null;
   status: AccountStatus;
   user: AccountUser | null;
   provider: AccountProviderId | null;
@@ -71,6 +83,10 @@ type AccountState = {
   selectOAuthAvatar: () => Promise<string | null>;
   cancelOAuth: () => Promise<void>;
   refreshAccount: () => Promise<void>;
+  refreshAccountCenter: (force?: boolean) => Promise<void>;
+  refreshFeedbackInbox: (force?: boolean) => Promise<void>;
+  readFeedbackMessage: (id: string) => Promise<import("../types/feedback").FeedbackMessage | null>;
+  openAccountManagement: () => Promise<void>;
   updateProfile: (input: AccountProfileUpdateInput) => Promise<void>;
   chooseAvatar: () => Promise<void>;
   removeAvatar: () => Promise<void>;
@@ -97,6 +113,95 @@ function extractError(error: unknown): { code: string; message: string } {
 export const useAccountStore = create<AccountState>((set, get) => {
   let oauthExpiryTimer: ReturnType<typeof setTimeout> | null = null;
   let accountStatusUnsubscribe: (() => void) | null = null;
+  let feedbackPollTimer: number | null = null;
+  let identityGeneration = 0;
+  let mainIdentityVersion = -1;
+  let centerInFlight: { generation: number; promise: Promise<void> } | null = null;
+  let feedbackInFlight: { generation: number; key: string; promise: Promise<void> } | null = null;
+  let lastResumeAt = 0;
+  let resumeInFlight: Promise<void> | null = null;
+
+  function acceptStatus(status: AccountPublicStatus): boolean {
+    const incomingVersion = status.identityVersion ?? mainIdentityVersion;
+    if (incomingVersion < mainIdentityVersion) return false;
+    if (incomingVersion !== mainIdentityVersion || status.user?.uid !== get().user?.uid || status.provider !== get().provider) {
+      identityGeneration += 1;
+      centerInFlight = null;
+      set({
+        center: null, centerLoading: false, centerError: null, managementOpening: false,
+        feedbackInbox: null, feedbackInboxLoading: false, feedbackInboxError: null, feedbackMessageReadingId: null,
+        isSubmitting: false, submittingAction: null,
+      });
+    }
+    mainIdentityVersion = incomingVersion;
+    set({ identityVersion: Math.max(0, incomingVersion) });
+    return true;
+  }
+
+  function applyAccountStatus(status: AccountPublicStatus): void {
+    const current = get();
+    const preserveAuthorization = (status.identityVersion ?? mainIdentityVersion) === mainIdentityVersion
+      && status.user?.uid === current.user?.uid && status.provider === current.provider
+      && !status.error && !status.pendingOAuthConfirmation
+      && Boolean(current.oauthPurpose);
+    if (!acceptStatus(status)) return;
+    if (preserveAuthorization) {
+      // A background nickname/avatar update must not cancel an explicit switch.
+      set({ status: status.status, user: status.user, provider: status.provider,
+        loginProvider: status.loginProvider ?? null, lastLoginMethod: status.lastLoginMethod ?? null });
+      return;
+    }
+    clearOAuthExpiryTimer();
+    set({
+      status: status.status,
+      user: status.user,
+      provider: status.provider,
+      loginProvider: status.loginProvider ?? null,
+      lastLoginMethod: status.lastLoginMethod ?? null,
+      oauthConfirmation: status.pendingOAuthConfirmation ?? null,
+      oauthPurpose: status.pendingOAuthConfirmation?.purpose ?? null,
+      error: status.error ?? null,
+      isSubmitting: false, submittingAction: null,
+      activeOAuthProvider: null,
+      oauthPendingProvider: null,
+      oauthExpiresAt: null,
+      oauthDevice: null,
+    });
+    void get().refreshFeedbackInbox(true);
+  }
+
+  function resumeAccountCenter(): void {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    if (resumeInFlight || Date.now() - lastResumeAt < 1000) return;
+    lastResumeAt = Date.now();
+    const requestGeneration = identityGeneration;
+    const pending = (async () => {
+      try {
+        // This reads main-process state only; it never exchanges a refresh token.
+        // Recover a login completion missed while the browser had focus.
+        const result = await window.suyanApi.accountGetStatus();
+        if (requestGeneration !== identityGeneration) return;
+        if (result.ok) {
+          const current = get();
+          if ((result.data.identityVersion ?? mainIdentityVersion) !== mainIdentityVersion
+              || result.data.status !== current.status
+              || result.data.user?.uid !== current.user?.uid
+              || result.data.provider !== current.provider) {
+            applyAccountStatus(result.data);
+          }
+          // An unchanged status must not erase a login still awaiting approval.
+        }
+      } catch {
+        // A temporary IPC failure leaves the current session and login UI intact.
+        return;
+      }
+      await get().refreshAccountCenter();
+      await get().refreshFeedbackInbox();
+    })();
+    resumeInFlight = pending;
+    const finish = () => { if (resumeInFlight === pending) resumeInFlight = null; };
+    void pending.then(finish, finish);
+  }
 
   function clearOAuthExpiryTimer(): void {
     if (oauthExpiryTimer !== null) {
@@ -111,6 +216,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
     purpose: AccountOAuthPurpose,
   ): void {
     clearOAuthExpiryTimer();
+    const requestGeneration = identityGeneration;
     const delay = Math.max(0, expiresAt - Date.now());
     oauthExpiryTimer = setTimeout(() => {
       oauthExpiryTimer = null;
@@ -127,7 +233,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
       set({ isSubmitting: true, submittingAction: "cancelOAuth" });
       void window.suyanApi.accountCancelOAuth()
         .then((result) => {
-          if (get().oauthPendingProvider !== provider) {
+          if (requestGeneration !== identityGeneration || get().oauthPendingProvider !== provider || get().oauthExpiresAt !== expiresAt) {
             return;
           }
           if (!result.ok) {
@@ -151,7 +257,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
           });
         })
         .catch((error) => {
-          if (get().oauthPendingProvider !== provider) {
+          if (requestGeneration !== identityGeneration || get().oauthPendingProvider !== provider || get().oauthExpiresAt !== expiresAt) {
             return;
           }
           set({
@@ -170,27 +276,18 @@ export const useAccountStore = create<AccountState>((set, get) => {
       return;
     }
 
-    accountStatusUnsubscribe = window.suyanApi.onAccountStatusChanged((status) => {
-      clearOAuthExpiryTimer();
-      set({
-        status: status.status,
-        user: status.user,
-        provider: status.provider,
-        loginProvider: status.loginProvider ?? null,
-        lastLoginMethod: status.lastLoginMethod ?? null,
-        oauthConfirmation: status.pendingOAuthConfirmation ?? null,
-        oauthPurpose: status.pendingOAuthConfirmation?.purpose ?? null,
-        error: status.error ?? null,
-        isSubmitting: false, submittingAction: null,
-        activeOAuthProvider: null,
-        oauthPendingProvider: null,
-        oauthExpiresAt: null,
-        oauthDevice: null,
-      });
-    });
+    accountStatusUnsubscribe = window.suyanApi.onAccountStatusChanged(applyAccountStatus);
+    window.addEventListener("focus", resumeAccountCenter);
+    document.addEventListener("visibilitychange", resumeAccountCenter);
+    feedbackPollTimer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") void get().refreshFeedbackInbox();
+    }, 60_000);
   }
 
   return {
+    identityVersion: 0,
+    center: null, centerLoading: false, centerError: null, managementOpening: false,
+    feedbackInbox: null, feedbackInboxLoading: false, feedbackInboxError: null, feedbackMessageReadingId: null,
     status: "initializing",
     user: null,
     provider: null,
@@ -207,11 +304,14 @@ export const useAccountStore = create<AccountState>((set, get) => {
     dialogOpen: false,
 
     initialize: async () => {
+    const requestGeneration = identityGeneration;
       ensureAccountStatusListener();
       set({ status: "initializing" });
       try {
         const result = await window.suyanApi.accountGetStatus();
+        if (requestGeneration !== identityGeneration) return;
         if (result.ok) {
+          if (!acceptStatus(result.data)) return;
           clearOAuthExpiryTimer();
           set({
             status: result.data.status,
@@ -221,7 +321,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
             lastLoginMethod: result.data.lastLoginMethod ?? null,
             oauthConfirmation: result.data.pendingOAuthConfirmation ?? null,
             oauthPurpose: result.data.pendingOAuthConfirmation?.purpose ?? null,
-            error: null,
+            error: result.data.error ?? null,
             oauthPendingProvider: null,
             oauthExpiresAt: null,
             oauthDevice: null,
@@ -242,6 +342,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
           });
         }
       } catch {
+        if (requestGeneration !== identityGeneration) return;
         clearOAuthExpiryTimer();
         set({
           status: "unauthenticated",
@@ -256,9 +357,11 @@ export const useAccountStore = create<AccountState>((set, get) => {
           oauthPurpose: null,
         });
       }
+      if (requestGeneration === identityGeneration) void get().refreshFeedbackInbox(true);
     },
 
   loginEmail: async (input) => {
+    const requestGeneration = identityGeneration;
     if (get().isSubmitting) return;
     clearOAuthExpiryTimer();
     set({
@@ -272,10 +375,12 @@ export const useAccountStore = create<AccountState>((set, get) => {
     });
     try {
       const result = await window.suyanApi.accountLoginEmail(input);
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
       }
+      if (!acceptStatus(result.data)) return;
       set({
         status: result.data.status,
         user: result.data.user,
@@ -289,13 +394,15 @@ export const useAccountStore = create<AccountState>((set, get) => {
         oauthConfirmation: null,
       });
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   registerEmail: async (input) => {
+    const requestGeneration = identityGeneration;
     if (get().isSubmitting) return null;
     clearOAuthExpiryTimer();
     set({
@@ -309,6 +416,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
     });
     try {
       const result = await window.suyanApi.accountRegisterEmail(input);
+      if (requestGeneration !== identityGeneration) return null;
       if (!result.ok) {
         set({ error: result.error });
         return null;
@@ -316,6 +424,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
       if ("verificationRequired" in result.data) {
         return result.data;
       }
+      if (!acceptStatus(result.data)) return null;
       set({
         status: result.data.status,
         user: result.data.user,
@@ -330,14 +439,16 @@ export const useAccountStore = create<AccountState>((set, get) => {
       });
       return null;
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return null;
       set({ error: extractError(error) });
       return null;
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   loginOAuth: async (provider, options) => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (current.oauthPendingProvider) {
       set({
@@ -375,6 +486,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
       const result = options
         ? await window.suyanApi.accountStartOAuth(provider, options)
         : await window.suyanApi.accountStartOAuth(provider);
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({
           error: result.error,
@@ -407,13 +519,15 @@ export const useAccountStore = create<AccountState>((set, get) => {
       }
       // 浏览器回调由主进程协议处理；成功或失败都会经 onAccountStatusChanged 回到这里。
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null, activeOAuthProvider: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null, activeOAuthProvider: null });
     }
   },
 
   linkOAuth: async (provider, options) => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (current.status !== "authenticated" || !current.user) {
       set({
@@ -452,6 +566,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
       const result = options
         ? await window.suyanApi.accountStartOAuthLink(provider, options)
         : await window.suyanApi.accountStartOAuthLink(provider);
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({
           error: result.error,
@@ -483,6 +598,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
       set({ oauthPendingProvider: provider, oauthExpiresAt: expiresAt });
       scheduleOAuthExpiry(provider, expiresAt, "link");
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({
         error: extractError(error),
         activeOAuthProvider: null,
@@ -492,11 +608,12 @@ export const useAccountStore = create<AccountState>((set, get) => {
         oauthDevice: null,
       });
     } finally {
-      set({ isSubmitting: false, submittingAction: null, activeOAuthProvider: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null, activeOAuthProvider: null });
     }
   },
 
   confirmOAuth: async (selection) => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (!current.oauthConfirmation || current.isSubmitting) {
       return;
@@ -504,10 +621,12 @@ export const useAccountStore = create<AccountState>((set, get) => {
     set({ isSubmitting: true, submittingAction: "confirmOAuth", error: null });
     try {
       const result = await window.suyanApi.accountConfirmOAuth(selection);
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
       }
+      if (!acceptStatus(result.data)) return;
       set({
         status: result.data.status,
         user: result.data.user,
@@ -522,13 +641,15 @@ export const useAccountStore = create<AccountState>((set, get) => {
         oauthConfirmation: null,
       });
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   selectOAuthAvatar: async () => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (!current.oauthConfirmation || current.isSubmitting) {
       return null;
@@ -536,20 +657,23 @@ export const useAccountStore = create<AccountState>((set, get) => {
     set({ isSubmitting: true, submittingAction: "selectOAuthAvatar", error: null });
     try {
       const result = await window.suyanApi.accountSelectOAuthAvatar();
+      if (requestGeneration !== identityGeneration) return null;
       if (!result.ok) {
         set({ error: result.error });
         return null;
       }
       return result.data.selected ? result.data.previewUrl ?? null : null;
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return null;
       set({ error: extractError(error) });
       return null;
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   cancelOAuth: async () => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if ((!current.oauthPendingProvider && !current.oauthConfirmation) || current.isSubmitting) {
       return;
@@ -557,6 +681,7 @@ export const useAccountStore = create<AccountState>((set, get) => {
     set({ isSubmitting: true, submittingAction: "cancelOAuth", error: null });
     try {
       const result = await window.suyanApi.accountCancelOAuth();
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
@@ -577,13 +702,15 @@ export const useAccountStore = create<AccountState>((set, get) => {
             },
       });
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   refreshAccount: async () => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (!current.user || current.status !== "authenticated" || current.isSubmitting) {
       return;
@@ -591,10 +718,12 @@ export const useAccountStore = create<AccountState>((set, get) => {
     set({ isSubmitting: true, submittingAction: "refreshAccount", error: null });
     try {
       const result = await window.suyanApi.accountRefresh();
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
       }
+      if (!acceptStatus(result.data)) return;
       set({
         status: result.data.status,
         user: result.data.user,
@@ -606,13 +735,105 @@ export const useAccountStore = create<AccountState>((set, get) => {
         error: result.data.error ?? null,
       });
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
+    }
+  },
+
+  refreshAccountCenter: (force = false) => {
+    const current = get();
+    if (!current.user || current.status !== "authenticated" || current.provider !== "guli") return Promise.resolve();
+    const generation = identityGeneration;
+    if (centerInFlight?.generation === generation) return centerInFlight.promise;
+    const userUid = current.user.uid;
+    set({ centerLoading: true, centerError: null });
+    const promise = (async () => {
+      try {
+        const result = await window.suyanApi.accountReadCenter(force);
+        if (generation !== identityGeneration || get().user?.uid !== userUid) return;
+        if (!result.ok) { set({ centerError: result.error }); return; }
+        if (result.data.userUid !== userUid || result.data.identityVersion !== get().identityVersion) return;
+        set({ center: result.data, centerError: null });
+      } catch (error) {
+        if (generation === identityGeneration) set({ centerError: extractError(error) });
+      } finally {
+        if (generation === identityGeneration) set({ centerLoading: false });
+      }
+    })().finally(() => { if (centerInFlight?.promise === promise) centerInFlight = null; });
+    centerInFlight = { generation, promise };
+    return promise;
+  },
+
+  refreshFeedbackInbox: (force = false) => {
+    const current = get();
+    if (current.status === "initializing") return Promise.resolve();
+    const generation = identityGeneration;
+    const key = current.status === "authenticated" && current.user ? `account:${current.user.uid}` : "device";
+    if (feedbackInFlight?.generation === generation && feedbackInFlight.key === key) return feedbackInFlight.promise;
+    set({ feedbackInboxLoading: true, feedbackInboxError: null });
+    const promise = (async () => {
+      try {
+        const result = await window.suyanApi.accountReadFeedbackInbox(force);
+        if (generation !== identityGeneration) return;
+        if (!result.ok) { set({ feedbackInboxError: result.error }); return; }
+        set({ feedbackInbox: result.data, feedbackInboxError: null });
+      } catch (error) {
+        if (generation === identityGeneration) set({ feedbackInboxError: extractError(error) });
+      } finally {
+        if (generation === identityGeneration) set({ feedbackInboxLoading: false });
+      }
+    })().finally(() => {
+      if (feedbackInFlight?.promise === promise) feedbackInFlight = null;
+    });
+    feedbackInFlight = { generation, key, promise };
+    return promise;
+  },
+
+  readFeedbackMessage: async (id) => {
+    const current = get();
+    if (current.status === "initializing" || current.feedbackMessageReadingId) return null;
+    const generation = identityGeneration;
+    set({ feedbackMessageReadingId: id, feedbackInboxError: null });
+    try {
+      const result = await window.suyanApi.accountReadFeedbackMessage(id);
+      if (generation !== identityGeneration) return null;
+      if (!result.ok) { set({ feedbackInboxError: result.error }); return null; }
+      const existing = get().feedbackInbox;
+      set({
+        feedbackInbox: {
+          messages: existing?.messages.map((message) => message.id === result.data.message.id ? result.data.message : message) ?? [result.data.message],
+          unreadCount: result.data.unreadCount,
+        },
+      });
+      return result.data.message;
+    } catch (error) {
+      if (generation === identityGeneration) set({ feedbackInboxError: extractError(error) });
+      return null;
+    } finally {
+      if (generation === identityGeneration) set({ feedbackMessageReadingId: null });
+    }
+  },
+
+  openAccountManagement: async () => {
+    const current = get();
+    if (!current.user || current.status !== "authenticated" || current.managementOpening) return;
+    const generation = identityGeneration;
+    set({ managementOpening: true, centerError: null });
+    try {
+      const result = await window.suyanApi.accountOpenManagement();
+      if (generation !== identityGeneration) return;
+      if (!result.ok) set({ centerError: result.error });
+    } catch (error) {
+      if (generation === identityGeneration) set({ centerError: extractError(error) });
+    } finally {
+      if (generation === identityGeneration) set({ managementOpening: false });
     }
   },
 
   updateProfile: async (input) => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (!current.user || current.status !== "authenticated" || current.isSubmitting) {
       return;
@@ -620,10 +841,12 @@ export const useAccountStore = create<AccountState>((set, get) => {
     set({ isSubmitting: true, submittingAction: "updateProfile", error: null });
     try {
       const result = await window.suyanApi.accountUpdateProfile(input);
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
       }
+      if (!acceptStatus(result.data)) return;
       set({
         status: result.data.status,
         user: result.data.user,
@@ -635,13 +858,15 @@ export const useAccountStore = create<AccountState>((set, get) => {
         error: result.data.error ?? null,
       });
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   chooseAvatar: async () => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (!current.user || current.status !== "authenticated" || current.isSubmitting) {
       return;
@@ -649,11 +874,13 @@ export const useAccountStore = create<AccountState>((set, get) => {
     set({ isSubmitting: true, submittingAction: "chooseAvatar", error: null });
     try {
       const result = await window.suyanApi.accountChooseAvatar();
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
       }
       if (result.data) {
+        if (!acceptStatus(result.data)) return;
         set({
           status: result.data.status,
           user: result.data.user,
@@ -666,13 +893,15 @@ export const useAccountStore = create<AccountState>((set, get) => {
         });
       }
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   removeAvatar: async () => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (!current.user || current.status !== "authenticated" || current.isSubmitting) {
       return;
@@ -680,10 +909,12 @@ export const useAccountStore = create<AccountState>((set, get) => {
     set({ isSubmitting: true, submittingAction: "removeAvatar", error: null });
     try {
       const result = await window.suyanApi.accountRemoveAvatar();
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
       }
+      if (!acceptStatus(result.data)) return;
       set({
         status: result.data.status,
         user: result.data.user,
@@ -695,13 +926,15 @@ export const useAccountStore = create<AccountState>((set, get) => {
         error: result.data.error ?? null,
       });
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   unlinkIdentity: async (provider) => {
+    const requestGeneration = identityGeneration;
     const current = get();
     if (!current.user || current.status !== "authenticated" || current.isSubmitting) {
       return;
@@ -709,10 +942,12 @@ export const useAccountStore = create<AccountState>((set, get) => {
     set({ isSubmitting: true, submittingAction: "unlinkIdentity", error: null });
     try {
       const result = await window.suyanApi.accountUnlinkIdentity(provider);
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
       }
+      if (!acceptStatus(result.data)) return;
       set({
         status: result.data.status,
         user: result.data.user,
@@ -724,13 +959,15 @@ export const useAccountStore = create<AccountState>((set, get) => {
         error: result.data.error ?? null,
       });
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 
   logout: async () => {
+    const requestGeneration = identityGeneration;
     if (get().isSubmitting) return;
     clearOAuthExpiryTimer();
     set({
@@ -744,10 +981,12 @@ export const useAccountStore = create<AccountState>((set, get) => {
     });
     try {
       const result = await window.suyanApi.accountLogout();
+      if (requestGeneration !== identityGeneration) return;
       if (!result.ok) {
         set({ error: result.error });
         return;
       }
+      if (!acceptStatus(result.data)) return;
       set({
         status: result.data.status,
         user: result.data.user,
@@ -761,9 +1000,10 @@ export const useAccountStore = create<AccountState>((set, get) => {
         oauthConfirmation: null,
       });
     } catch (error) {
+      if (requestGeneration !== identityGeneration) return;
       set({ error: extractError(error) });
     } finally {
-      set({ isSubmitting: false, submittingAction: null });
+      if (requestGeneration === identityGeneration) set({ isSubmitting: false, submittingAction: null });
     }
   },
 

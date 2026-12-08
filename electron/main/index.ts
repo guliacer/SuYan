@@ -35,6 +35,7 @@ import {
 } from "./webAssistant/webAssistantPartitionMigration";
 import { installGpuCrashGuard, watchWindowForGpuCrash } from "./app/gpuCrashGuard";
 import { assertRuntimeIntegrityOrExit } from "./app/runtimeIntegrity";
+import { markUpdatedRendererReady } from "./app/updateService";
 import { startPerformanceMonitor } from "./performance/performanceMonitor";
 import { rustCoreRuntime } from "./runtime/rustCoreRuntime";
 import { readWindowState, watchWindowState } from "./window/windowStateStore";
@@ -49,10 +50,11 @@ import {
   getAccountStatus,
   handleOAuthCallback,
   initializeAccount,
+  readAccountCenter,
 } from "./account/accountService";
 import { ACCOUNT_ERROR_CODES, isAccountErrorCode } from "./account/errors";
 import { OAuthCallbackDispatcher } from "./account/oauth/oauthCallbackDispatcher";
-import { findOAuthDeeplink, isOAuthDeeplink } from "./account/oauth/oauthDeeplink";
+import { findOAuthDeeplink, isOAuthDeeplink, findOAuthLogoutDeeplink, isOAuthLogoutDeeplink } from "./account/oauth/oauthDeeplink";
 import {
   findGalleryImportDeeplink,
   isGalleryImportDeeplink,
@@ -277,6 +279,7 @@ let lastVoiceInputStatus: VoiceInputStatus = {
 };
 let lastVoiceInputToggleAt = 0;
 let queuedOAuthDeeplink = findOAuthDeeplink(process.argv);
+let queuedOAuthLogoutDeeplink = findOAuthLogoutDeeplink(process.argv);
 let queuedGalleryImportDeeplink = findGalleryImportDeeplink(process.argv);
 const oauthCallbackDispatcher = new OAuthCallbackDispatcher({
   handleCallback: handleOAuthCallback,
@@ -323,6 +326,10 @@ function routeOAuthDeeplink(rawUrl: unknown): void {
 }
 
 function dispatchQueuedOAuthDeeplink(): void {
+  if (queuedOAuthLogoutDeeplink) {
+    routeSuyanDeeplink(queuedOAuthLogoutDeeplink);
+    queuedOAuthLogoutDeeplink = null;
+  }
   const deeplink = queuedOAuthDeeplink;
   queuedOAuthDeeplink = null;
   if (deeplink) {
@@ -332,12 +339,28 @@ function dispatchQueuedOAuthDeeplink(): void {
 
 /** 统一入口：把 suyan:// 深链分派给 OAuth 回调或 Gallery 分享包导入。 */
 function routeSuyanDeeplink(rawUrl: unknown): void {
+  if (isOAuthLogoutDeeplink(rawUrl)) {
+    if (!app.isReady()) queuedOAuthLogoutDeeplink = rawUrl;
+    else void handleOAuthLogoutReturn();
+    return;
+  }
   if (isOAuthDeeplink(rawUrl)) {
     routeOAuthDeeplink(rawUrl);
     return;
   }
   if (isGalleryImportDeeplink(rawUrl)) {
     routeGalleryImportDeeplink(rawUrl);
+  }
+}
+
+async function handleOAuthLogoutReturn(): Promise<void> {
+  await activateMainWindow();
+  const status = getAccountStatus();
+  if (status.status === "authenticated" && status.provider === "guli") {
+    try { await readAccountCenter(true); } catch (error) {
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : undefined;
+      logger.warn("account", "logout-return:status-unavailable", { code });
+    }
   }
 }
 
@@ -374,7 +397,7 @@ app.on("open-url", (event, url) => {
 app.on("second-instance", (_event, argv) => {
   logStartupEvent("app:second-instance");
   const deeplink = Array.isArray(argv)
-    ? findOAuthDeeplink(argv) ?? findGalleryImportDeeplink(argv)
+    ? findOAuthDeeplink(argv) ?? findOAuthLogoutDeeplink(argv) ?? findGalleryImportDeeplink(argv)
     : null;
   if (deeplink) {
     routeSuyanDeeplink(deeplink);
@@ -858,6 +881,10 @@ app.whenReady().then(async () => {
   });
 
   protocol.handle("suyan", async (request) => {
+    if (isOAuthLogoutDeeplink(request.url)) {
+      await handleOAuthLogoutReturn();
+      return renderDeeplinkPage("已返回素言，请查看当前账户状态。", "#176b45");
+    }
     if (isGalleryImportDeeplink(request.url)) {
       const importResult = await runGalleryImport(request.url);
       const importSucceeded = importResult.status === "succeeded";
@@ -869,10 +896,12 @@ app.whenReady().then(async () => {
 
     const callbackResult = await oauthCallbackDispatcher.dispatch(request.url);
     const callbackSucceeded = callbackResult.status === "succeeded";
+    const callbackIgnored = callbackResult.status === "ignored";
     const pageMessage = callbackSucceeded
       ? "登录成功，可返回素言。"
+      : callbackIgnored ? "此登录请求已结束，请继续素言中的当前登录。"
       : "登录未完成，请返回素言查看提示并重新尝试。";
-    const pageColor = callbackSucceeded ? "#176b45" : "#a63e3e";
+    const pageColor = callbackSucceeded ? "#176b45" : callbackIgnored ? "#666666" : "#a63e3e";
     return renderDeeplinkPage(pageMessage, pageColor);
   });
 
@@ -943,6 +972,11 @@ app.whenReady().then(async () => {
   });
 
   registerIpcHandlers();
+  ipcMain.on(ipcChannels.appRendererReady, (event) => {
+    if (event.sender === mainWindowRef?.webContents && event.senderFrame?.parent === null) {
+      void markUpdatedRendererReady();
+    }
+  });
   registerVoiceInputTransport();
   logStartupEvent("ipc:registered");
   void cleanupUpscaleCache()

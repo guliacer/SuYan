@@ -108,9 +108,10 @@ import {
 import { maxAnalysisResultCount, mergeAnalysisLabelsWithFitCap } from "../utils/analysisMergeCap";
 import type { PromptAnalysisRunResult } from "../utils/remotePromptAnalysis";
 import {
-  getConfiguredGenerationModelOptions,
+  getMaterialGenerationModelOptions,
   hideGenerationModelOption,
   isSameGenerationModelLabel,
+  isGenerationModelCompatibleWithType,
   moveGenerationModelOption,
   resolveGenerationModelLabel,
   type GenerationModelPreferences,
@@ -532,15 +533,23 @@ export function PromptDetailDialog({
     () => ({ generationModelOrder, hiddenGenerationModels }),
     [generationModelOrder, hiddenGenerationModels],
   );
+  const configuredGenerationModels = useMemo(
+    () => aiSettings.profiles.flatMap((profile) => profile.models),
+    [aiSettings.profiles],
+  );
+  const visibleModelLabel = modelLabel && isGenerationModelCompatibleWithType(
+    modelLabel, savedPromptType, configuredGenerationModels,
+  ) ? modelLabel : null;
   const modelOptions = useMemo(
     () =>
       getVisibleModelOptions(
         modelSearch,
-        modelLabel,
+        visibleModelLabel,
         modelPreferences,
-        aiSettings.profiles.flatMap((profile) => profile.models),
+        configuredGenerationModels,
+        savedPromptType,
       ),
-    [aiSettings.profiles, modelLabel, modelPreferences, modelSearch],
+    [configuredGenerationModels, visibleModelLabel, modelPreferences, modelSearch, savedPromptType],
   );
   const categoryChips = useMemo(
     () => getCategoryChips(savedCategory, savedGenreIds, categoryTaxonomy),
@@ -902,16 +911,33 @@ export function PromptDetailDialog({
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
         setIsModelMenuOpen(false);
+        modelButtonRef.current?.focus();
+      } else if (event.key === "Tab" && modelMenuRef.current?.contains(document.activeElement)) {
+        event.stopImmediatePropagation();
+        const focusable = Array.from(modelMenuRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]):not([tabindex="-1"]), input:not([disabled])',
+        ));
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last?.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first?.focus();
+        }
       }
     }
 
     document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKeyDown, true);
 
     return () => {
       document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [isModelMenuOpen]);
 
@@ -1005,9 +1031,19 @@ export function PromptDetailDialog({
   function enqueueDetailSave(
     patch: PromptDetailSavePatch,
     options: PromptDetailSaveOptions = {},
+    afterPaint = false,
   ): Promise<void> {
+    // Let the selected type paint before library serialization and store subscribers run.
+    const ready = afterPaint ? new Promise<void>((resolve) => {
+      const fallback = window.setTimeout(resolve, 100);
+      window.requestAnimationFrame(() => {
+        window.clearTimeout(fallback);
+        window.setTimeout(resolve, 0);
+      });
+    }) : Promise.resolve();
     const task = detailSaveChainRef.current
       .catch(() => undefined)
+      .then(() => ready)
       .then(() => onSave(patch, options));
     detailSaveChainRef.current = task.then(
       () => undefined,
@@ -1213,19 +1249,16 @@ export function PromptDetailDialog({
   }
 
   function commitPromptType(nextPromptType: PromptContentType) {
-    if (nextPromptType === "video" && !videoRuntimeAvailable) {
-      setSavedPromptType(nextPromptType);
-      void enqueueDetailSave({ promptType: nextPromptType });
-      setModuleNoticeText(t("视频媒体功能需要视频依赖（FFmpeg），请先安装。"));
-      return;
-    }
-
-    setModuleNoticeText("");
+    if (nextPromptType === savedPromptType) return;
+    setIsModelMenuOpen(false);
+    setModelSearch("");
     setSavedPromptType(nextPromptType);
-    void enqueueDetailSave({ promptType: nextPromptType });
+    setModuleNoticeText(nextPromptType === "video" && !videoRuntimeAvailable
+      ? t("视频媒体功能需要视频依赖（FFmpeg），请先安装。")
+      : "");
+    void enqueueDetailSave({ promptType: nextPromptType }, {}, true);
   }
 
-  
   function hideModelOption(model: string) {
     onSaveGenerationModelPreferences({
       hiddenGenerationModels: hideGenerationModelOption(hiddenGenerationModels, model),
@@ -2376,20 +2409,22 @@ export function PromptDetailDialog({
                 <div className="relative max-w-full">
                   <button
                     aria-expanded={isModelMenuOpen}
-                    aria-haspopup="listbox"
-                     aria-label={t("切换模型：{model}", { model: modelLabel ?? t("未设置模型") })}
+                    aria-haspopup="dialog"
+                     aria-label={t("切换模型：{model}", { model: visibleModelLabel ?? t("未设置模型") })}
                     className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted transition-colors hover:bg-primary-soft hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/25"
                     ref={modelButtonRef}
                     title={t("切换模型")}
                     type="button"
                     onClick={() => setIsModelMenuOpen((current) => !current)}
                   >
-                    <span className="min-w-0 truncate">{t("模型：{model}", { model: modelLabel ?? t("未设置模型") })}</span>
+                    <span className="min-w-0 truncate">{t("模型：{model}", { model: visibleModelLabel ?? t("未设置模型") })}</span>
                     <ChevronDown size={11} />
                   </button>
                   {isModelMenuOpen ? (
                     <ModelSwitchMenu
-                      activeModel={modelLabel}
+                      activeModel={visibleModelLabel}
+                      allowCustomModel={isGenerationModelCompatibleWithType(modelSearch.trim(), savedPromptType, configuredGenerationModels)}
+                      anchorRef={modelButtonRef}
                       menuRef={modelMenuRef}
                       options={modelOptions}
                       search={modelSearch}
@@ -3580,6 +3615,8 @@ function PromptTemplateSegments({
 
 type ModelSwitchMenuProps = {
   activeModel: string | null;
+  allowCustomModel: boolean;
+  anchorRef: RefObject<HTMLButtonElement | null>;
   canSort: boolean;
   menuRef: RefObject<HTMLDivElement | null>;
   options: string[];
@@ -3594,6 +3631,8 @@ type ModelSwitchMenuProps = {
 
 function ModelSwitchMenu({
   activeModel,
+  allowCustomModel,
+  anchorRef,
   canSort,
   menuRef,
   options,
@@ -3608,11 +3647,53 @@ function ModelSwitchMenu({
   const { t } = useLocale();
   const customModel = search.trim();
   const canUseCustomModel =
-    customModel.length > 0 && !options.some((option) => isSameGenerationModelLabel(option, customModel));
+    allowCustomModel && customModel.length > 0 && !options.some((option) => isSameGenerationModelLabel(option, customModel));
   const [draggedModel, setDraggedModel] = useState<string | null>(null);
   const [dragOverModel, setDragOverModel] = useState<string | null>(null);
   const [deleteReadyModel, setDeleteReadyModel] = useState<string | null>(null);
   const deleteRevealTimerRef = useRef<number | null>(null);
+  const [position, setPosition] = useState({ left: 0, top: 0, width: 288, maxHeight: 440, ready: false });
+
+  useLayoutEffect(() => {
+    function updatePosition() {
+      const anchor = anchorRef.current?.getBoundingClientRect();
+      const menu = menuRef.current;
+      if (!anchor || !menu) return;
+
+      const bounds = getAppOverlayBounds(8);
+      const width = Math.min(288, bounds.right - bounds.left);
+      const fullHeight = bounds.bottom - bounds.top;
+      const below = Math.max(0, bounds.bottom - anchor.bottom - 8);
+      const above = Math.max(0, anchor.top - bounds.top - 8);
+      const openAbove = below < Math.min(menu.scrollHeight, 440, fullHeight) && above > below;
+      const room = openAbove ? above : below;
+      const maxHeight = Math.min(440, room >= 180 ? room : fullHeight);
+      const height = Math.min(menu.getBoundingClientRect().height, maxHeight);
+      const next = {
+        left: clampOverlayPosition(anchor.left, width, bounds.left, bounds.right),
+        top: clampOverlayPosition(openAbove ? anchor.top - height - 8 : anchor.bottom + 8, height, bounds.top, bounds.bottom),
+        width,
+        maxHeight,
+        ready: true,
+      };
+      setPosition((current) => Object.keys(next).every((key) =>
+        current[key as keyof typeof current] === next[key as keyof typeof next],
+      ) ? current : next);
+    }
+
+    updatePosition();
+    menuRef.current?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+    const observer = new ResizeObserver(updatePosition);
+    if (menuRef.current) observer.observe(menuRef.current);
+    if (anchorRef.current) observer.observe(anchorRef.current);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [anchorRef, menuRef]);
 
   function clearDeleteRevealTimer() {
     if (deleteRevealTimerRef.current === null) {
@@ -3646,12 +3727,15 @@ function ModelSwitchMenu({
     return () => clearDeleteRevealTimer();
   }, []);
 
-  return (
+  return createPortal(
     <div
-      className="absolute left-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-2xl border border-border bg-panel shadow-elevated"
+      aria-label={t("切换模型")}
+      className="fixed z-[300] flex min-h-0 flex-col overflow-hidden rounded-2xl border border-border bg-panel text-foreground shadow-elevated"
       ref={menuRef}
+      role="dialog"
+      style={{ left: position.left, top: position.top, width: position.width, maxHeight: position.maxHeight, visibility: position.ready ? "visible" : "hidden" }}
     >
-      <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2.5">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border px-3 py-2.5">
          <span className="text-xs font-semibold text-foreground">{t("切换模型")}</span>
         <button
            aria-label={t("关闭模型选择")}
@@ -3663,7 +3747,7 @@ function ModelSwitchMenu({
         </button>
       </div>
 
-      <label className="mx-2 mt-2 flex h-9 items-center gap-2 rounded-xl border border-border bg-background px-2 text-muted focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
+      <label className="mx-2 mt-2 flex h-9 shrink-0 items-center gap-2 rounded-xl border border-border bg-background px-2 text-muted focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/20">
         <Search size={14} />
         <input
            aria-label={t("搜索模型")}
@@ -3672,7 +3756,7 @@ function ModelSwitchMenu({
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && customModel) {
+            if (event.key === "Enter" && customModel && allowCustomModel) {
               event.preventDefault();
               onSelect(customModel);
             }
@@ -3680,7 +3764,7 @@ function ModelSwitchMenu({
         />
       </label>
 
-      <div className="mt-2 max-h-72 overflow-y-auto p-1.5" role="listbox">
+      <div className="mt-2 min-h-0 max-h-72 overflow-y-auto overscroll-contain p-1.5" role="listbox">
         {activeModel ? (
           <button
             className="mb-1 flex min-h-9 w-full items-center justify-between gap-3 rounded-xl bg-primary-soft px-2.5 text-left text-sm text-foreground"
@@ -3813,7 +3897,7 @@ function ModelSwitchMenu({
         )}
       </div>
 
-      <div className="border-t border-border bg-background p-2">
+      <div className="shrink-0 border-t border-border bg-background p-2">
         <button
           className="inline-flex min-h-8 w-full items-center justify-center rounded-md border border-border bg-panel px-3 text-xs font-medium text-muted transition-colors hover:bg-primary-soft hover:text-foreground"
           type="button"
@@ -3822,7 +3906,8 @@ function ModelSwitchMenu({
            {t("恢复自动识别")}
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -4223,9 +4308,10 @@ function getVisibleModelOptions(
   activeModel: string | null,
   preferences: GenerationModelPreferences,
   configuredModels: readonly { id: string; label?: string | null; capabilities?: readonly string[] }[],
+  promptType: PromptContentType,
 ): string[] {
   const query = normalizeModelSearch(search);
-  const builtInOptions = getConfiguredGenerationModelOptions(configuredModels, preferences);
+  const builtInOptions = getMaterialGenerationModelOptions(configuredModels, preferences, promptType);
   const options = builtInOptions.filter((option) => {
     if (activeModel && isSameGenerationModelLabel(option, activeModel)) {
       return false;
@@ -4234,7 +4320,7 @@ function getVisibleModelOptions(
     return !query || normalizeModelSearch(option).includes(query);
   });
 
-  return options.slice(0, 80);
+  return options;
 }
 
 function getAiProfileActionLabel(action: AiProfileAction): string {

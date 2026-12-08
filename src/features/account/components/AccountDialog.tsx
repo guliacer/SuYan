@@ -19,7 +19,9 @@ import { TextField } from "@/components/ui/TextField";
 import { useAccountStore } from "../store/useAccountStore";
 import { UserAvatar } from "./UserAvatar";
 import { OAuthProfileChoiceFields } from "./OAuthProfileChoiceFields";
+import { AccountSecurityPanel } from "./AccountSecurityPanel";
 import { AccountErrorBanner } from "./accountErrorBanner";
+import { FeedbackInboxSection } from "./FeedbackInboxSection";
 import {
   ACCOUNT_EXTERNAL_PROVIDER_IDS,
   ACCOUNT_IDENTITY_PROVIDER_LABELS,
@@ -47,6 +49,8 @@ export function AccountDialog({ onClose, onSwitchAccount }: AccountDialogProps) 
   const { t, language } = useLocale();
   const user = useAccountStore((state) => state.user);
   const provider = useAccountStore((state) => state.provider);
+  const accountCenter = useAccountStore((state) => state.center);
+  const identityVersion = useAccountStore((state) => state.identityVersion);
   const loginProvider = useAccountStore((state) => state.loginProvider);
   const oauthPendingProvider = useAccountStore((state) => state.oauthPendingProvider);
   const oauthPurpose = useAccountStore((state) => state.oauthPurpose);
@@ -87,6 +91,11 @@ export function AccountDialog({ onClose, onSwitchAccount }: AccountDialogProps) 
     }
   }, [linkConfirmation?.expiresAt, linkConfirmation?.loginProvider]);
 
+  useEffect(() => {
+    setPendingUnlink(null);
+    setCustomAvatarPreview(null);
+  }, [user?.uid, identityVersion]);
+
   async function handleChooseCustomAvatar(): Promise<boolean> {
     const previewUrl = await selectOAuthAvatar();
     if (!previewUrl) {
@@ -103,7 +112,8 @@ export function AccountDialog({ onClose, onSwitchAccount }: AccountDialogProps) 
   const identities = getVisibleIdentities(user, loginProvider, provider);
   const linkedProviders = new Set(identities.map((identity) => identity.provider));
   const availableProviders = ACCOUNT_EXTERNAL_PROVIDER_IDS.filter(
-    (identityProvider) => !linkedProviders.has(identityProvider),
+    (identityProvider) => !linkedProviders.has(identityProvider)
+      && (!accountCenter?.security || accountCenter.security.availableProviders.includes(identityProvider)),
   );
   async function handleLogout() {
     await logout();
@@ -160,6 +170,8 @@ export function AccountDialog({ onClose, onSwitchAccount }: AccountDialogProps) 
               {t("已登录")}
             </span>
           </div>
+
+          <FeedbackInboxSection />
 
           <section
             data-feature-guide="account-profile"
@@ -245,6 +257,8 @@ export function AccountDialog({ onClose, onSwitchAccount }: AccountDialogProps) 
               {t("昵称和头像由 Guli Identity 统一维护；刷新后会同步到本机账号和导出作者信息。")}
             </p>
           </section>
+
+          <AccountSecurityPanel />
 
           <section
             data-feature-guide="account-identities"
@@ -412,7 +426,7 @@ export function AccountDialog({ onClose, onSwitchAccount }: AccountDialogProps) 
               variant="danger"
               onClick={() => void handleLogout()}
             >
-              {submittingAction === "logout" ? t("正在退出...") : t("退出登录")}
+              {submittingAction === "logout" ? t("正在退出...") : t("退出当前应用")}
             </Button>
           </div>
           </div>

@@ -17,6 +17,10 @@
 
 保留现有 `GalleryWebView` 的 WebContentsView 生命周期、遮罩截图和刷新机制，只修正 `LibraryView` 的挂载层级，让 `promptSites` 独立占据主内容区。旧的 `PromptSiteRecommendations` 不再从资源入口渲染；侧边栏入口继续使用“资源推荐”，页面标题使用“素言画廊”。
 
+### 桌面快捷登录
+
+资源推荐页仅在素言公开账号状态为 `authenticated` 时显示“快捷登录画廊”按钮。点击后由主进程调用 `getCurrentGalleryAccessToken()`，使用当前 Gallery `WebContentsView` 所属 session 向 `POST /api/v1/desktop/auth/session` 发送一次 Bearer 请求。Gallery 服务验证 Guli Identity 不透明令牌、复用本地用户映射并签发 `sg_session` HttpOnly Cookie；响应为 JSON，不重定向。主进程收到 `{ ok: true, data: { loggedIn: true } }` 后，再单独加载已保存的 Gallery 页面，确保 Authorization 不会跟随跳转发送到页面资源。令牌不进入 renderer、页面脚本、URL、IPC 返回值或日志。
+
 ### 投稿调用链
 
 新增主进程 Gallery 客户端和一个白名单 IPC：

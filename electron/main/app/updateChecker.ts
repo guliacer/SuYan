@@ -1,5 +1,6 @@
 import { app, net } from "electron";
 import { logger } from "../appLogger";
+import { checkForSignedAppUpdate, getAppUpdateBackupSources } from "./updateService";
 import { AppError } from "../ipc/errors";
 import {
   buildUpdateCheckResult,
@@ -20,6 +21,25 @@ const UPDATE_CHECK_TIMEOUT_MS = 12_000;
 export async function checkForAppUpdates(): Promise<AppUpdateCheckData> {
   const currentVersion = normalizeVersion(app.getVersion() || "0.1.0");
   const startedAt = Date.now();
+  const backupSources = getAppUpdateBackupSources();
+  const signedUpdate = await checkForSignedAppUpdate();
+  if (signedUpdate) {
+    logger.info("network", "update-check:signed-manifest", {
+      status: signedUpdate.status,
+      currentVersion: signedUpdate.currentVersion,
+      latestVersion: signedUpdate.latestVersion,
+      channel: signedUpdate.channel,
+      packages: signedUpdate.downloads?.length ?? 0,
+    });
+    let downloads = signedUpdate.downloads;
+    if (signedUpdate.status === "update_available" && !downloads?.length) {
+      try {
+        const release = await fetchLatestRelease();
+        if (release?.version === signedUpdate.latestVersion) downloads = release.downloads;
+      } catch { /* Keep the signed version and offer the release page. */ }
+    }
+    return { ...signedUpdate, downloads, backupSources: signedUpdate.backupSources ?? backupSources };
+  }
 
   try {
     const release = await fetchLatestRelease();
@@ -31,7 +51,7 @@ export async function checkForAppUpdates(): Promise<AppUpdateCheckData> {
       source: result.source,
       durationMs: Date.now() - startedAt,
     });
-    return result;
+    return { ...result, backupSources };
   } catch (error) {
     const message =
       error instanceof AppError
@@ -55,6 +75,7 @@ export async function checkForAppUpdates(): Promise<AppUpdateCheckData> {
       publishedAt: null,
       message: message.includes("超时") ? message : "无法连接 GitHub 检查更新，请稍后重试。",
       source: "none",
+      backupSources,
     };
   }
 }

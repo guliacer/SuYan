@@ -1,13 +1,18 @@
+import { createHash } from "node:crypto";
+import { IgnoredOAuthCallbackError } from "../errors";
+import { StaleTokenRefreshError } from "../tokenManager";
 import { isOAuthDeeplink } from "./oauthDeeplink";
 
 /**
  * OAuth 回调可能同时从 second-instance、open-url 和 protocol.handle 到达。
- * 同一个 state 只允许启动一次业务处理，后续入口复用同一个结果。
+ * 相同回调复用同一个结果；state 的单次消费由 OAuthService 保证。
+ * 冲突/无效响应不能占住同一 state 下后来合法回调的派发结果。
  */
 export const OAUTH_CALLBACK_DEDUPE_TTL_MS = 10 * 60 * 1000;
 
 export type OAuthCallbackDispatchResult =
   | { status: "succeeded" }
+  | { status: "ignored" }
   | { status: "failed"; error: unknown };
 
 export type OAuthCallbackDispatcherOptions = {
@@ -56,14 +61,19 @@ export class OAuthCallbackDispatcher {
   }
 
   private async process(rawUrl: string): Promise<OAuthCallbackDispatchResult> {
+    let ignored = false;
     try {
       await this.options.handleCallback(rawUrl);
       return { status: "succeeded" };
     } catch (error) {
+      if (error instanceof IgnoredOAuthCallbackError || error instanceof StaleTokenRefreshError) {
+        ignored = true;
+        return { status: "ignored" };
+      }
       this.options.onError?.(error);
       return { status: "failed", error };
     } finally {
-      this.options.onSettled?.();
+      if (!ignored) this.options.onSettled?.();
     }
   }
 
@@ -81,7 +91,7 @@ export function getOAuthCallbackDeduplicationKey(rawUrl: string): string {
   if (isOAuthDeeplink(rawUrl)) {
     const state = new URL(rawUrl).searchParams.get("state")?.trim();
     if (state) {
-      return `state:${state}`;
+      return `state:${state}:response:${createHash("sha256").update(rawUrl).digest("hex")}`;
     }
   }
 

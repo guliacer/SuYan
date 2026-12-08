@@ -1,7 +1,8 @@
 import { createPortal } from "react-dom";
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   ChevronDown,
   Clipboard,
   Compass,
@@ -189,6 +190,7 @@ export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, isAppli
   const [isDirectoryOpen, setIsDirectoryOpen] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [loadState, setLoadState] = useState<WebAssistantLoadState>("loading");
+  const [canGoBack, setCanGoBack] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [directoryPosition, setDirectoryPosition] = useState<DirectoryPosition | null>(null);
   const webSnapshot = useWebAssistantOverlay(
@@ -200,6 +202,13 @@ export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, isAppli
   const hostRef = useRef<HTMLDivElement | null>(null);
   const directoryTriggerRef = useRef<HTMLButtonElement | null>(null);
   const directoryPanelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return window.suyanApi.onWebAssistantNavigationChanged((state) => {
+      const customUrl = platform === CUSTOM_PLATFORM ? committedCustomUrl : null;
+      if (state.platform === platform && state.customUrl === customUrl) setCanGoBack(state.canGoBack);
+    });
+  }, [committedCustomUrl, platform]);
 
   useLayoutEffect(() => {
     return () => {
@@ -225,6 +234,7 @@ export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, isAppli
     };
 
     const openPlatform = async () => {
+      setCanGoBack(false);
       setLoadState("loading");
       setLoadError(null);
       try {
@@ -236,6 +246,7 @@ export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, isAppli
           throw new Error(result.error.message);
         }
         if (disposed) return;
+        setCanGoBack(result.data.canGoBack);
         syncBounds();
         const visibleResult = await window.suyanApi.showWebAssistant(platform, customUrl);
         if (!visibleResult.ok) {
@@ -353,6 +364,17 @@ export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, isAppli
       event.preventDefault();
       commitCustomUrl();
     }
+  };
+
+  const handleGoBack = async () => {
+    const customUrl = platform === CUSTOM_PLATFORM ? committedCustomUrl : null;
+    setCanGoBack(false);
+    const result = await window.suyanApi.goBackWebAssistant(platform, customUrl);
+    if (!result.ok) {
+      onNotify({ type: "error", text: result.error.message });
+      return;
+    }
+    if (!result.data.navigated) setCanGoBack(result.data.canGoBack);
   };
 
   const handleRefresh = async () => {
@@ -649,6 +671,17 @@ export function WebAssistantView({ isFeatureGuideOpen, isImportMenuOpen, isAppli
         </div>
 
         <div data-feature-guide="web-assistant-actions" className="ml-auto flex shrink-0 items-center gap-1">
+          <IconTooltipButton
+            ariaLabel={t("返回上一页")}
+            disabled={!canGoBack}
+            icon={<ArrowLeft size={14} />}
+            label={t("返回上一页")}
+            size="sm"
+            tooltipFlip={false}
+            tooltipPlacement="below"
+            variant="ghost"
+            onClick={() => void handleGoBack()}
+          />
           <span className={`mr-1 hidden items-center gap-1 text-[10px] min-[560px]:inline-flex ${statusTone}`}>
             <span className={`size-1.5 rounded-full ${loadState === "error" ? "bg-danger" : loadState === "loading" ? "bg-muted" : "bg-success"}`} />
             {statusLabel}

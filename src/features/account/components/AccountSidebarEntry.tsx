@@ -8,6 +8,7 @@ import { UserAvatar } from "./UserAvatar";
 import { LoginDialog } from "./LoginDialog";
 import { AccountDialog } from "./AccountDialog";
 import { RegisterDialog } from "./RegisterDialog";
+import { FeedbackInboxDialog } from "./FeedbackInboxSection";
 
 /**
  * 侧边栏底部账号入口（方案 §十三）：
@@ -18,11 +19,16 @@ import { RegisterDialog } from "./RegisterDialog";
 export function AccountSidebarEntry({ isCompact = false }: { isCompact?: boolean }) {
   const { t } = useLocale();
   const status = useAccountStore((state) => state.status);
+  const identityVersion = useAccountStore((state) => state.identityVersion);
   const user = useAccountStore((state) => state.user);
+  const error = useAccountStore((state) => state.error);
   const oauthConfirmation = useAccountStore((state) => state.oauthConfirmation);
+  const feedbackInbox = useAccountStore((state) => state.feedbackInbox);
+  const feedbackInboxError = useAccountStore((state) => state.feedbackInboxError);
+  const unreadFeedbackCount = feedbackInbox?.unreadCount ?? 0;
   const clearError = useAccountStore((state) => state.clearError);
   const setDialogOpen = useAccountStore((state) => state.setDialogOpen);
-  const [dialog, setDialog] = useState<"login" | "register" | "account" | null>(null);
+  const [dialog, setDialog] = useState<"login" | "register" | "account" | "inbox" | null>(null);
   const [forceReauthentication, setForceReauthentication] = useState(false);
   const [loginEmail, setLoginEmail] = useState("");
 
@@ -36,13 +42,28 @@ export function AccountSidebarEntry({ isCompact = false }: { isCompact?: boolean
     setDialogOpen(dialog !== null);
     return () => setDialogOpen(false);
   }, [dialog, setDialogOpen]);
-  // 登录态变化时关闭打开的弹窗/菜单。
+  useEffect(() => {
+    const openLogin = () => {
+      setForceReauthentication(false);
+      setDialog("login");
+    };
+    window.addEventListener("suyan:open-account-login", openLogin);
+    return () => window.removeEventListener("suyan:open-account-login", openLogin);
+  }, []);
+  // 新会话（包括同账号重新认证）成功后直接回到账户页，由账户页读取最新安全状态。
   useEffect(() => {
     if (status === "authenticated" && !oauthConfirmation) {
-      setDialog((current) => (current === "account" ? current : null));
+      setDialog((current) => (current === "login" || current === "register" ? "account" : current));
       setForceReauthentication(false);
     }
-  }, [oauthConfirmation, status]);
+  }, [identityVersion, oauthConfirmation, status]);
+
+  useEffect(() => {
+    if (status === "unauthenticated" && ["ACCOUNT_REAUTHENTICATION_REQUIRED", "ACCOUNT_TOKEN_EXPIRED", "ACCOUNT_REFRESH_FAILED"].includes(error?.code ?? "")) {
+      setForceReauthentication(true);
+      setDialog("login");
+    }
+  }, [status, error?.code]);
 
   if (status === "initializing") {
     return (
@@ -67,8 +88,9 @@ export function AccountSidebarEntry({ isCompact = false }: { isCompact?: boolean
           type="button"
           onClick={() => setDialog(oauthConfirmation ? "login" : "account")}
         >
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-xl border border-chrome-border/70 bg-chrome-control/55">
+          <span className="relative flex size-7 shrink-0 items-center justify-center rounded-xl border border-chrome-border/70 bg-chrome-control/55">
             <UserAvatar size={24} user={user} />
+            {unreadFeedbackCount > 0 ? <span aria-label={t("有未读反馈回复")} className="absolute -right-1 -top-1 size-2.5 rounded-full bg-danger ring-2 ring-chrome" /> : null}
           </span>
           {!isCompact ? (
             <>
@@ -88,6 +110,7 @@ export function AccountSidebarEntry({ isCompact = false }: { isCompact?: boolean
               />,
             )
           : null}
+        {dialog === "inbox" ? renderDialog(<FeedbackInboxDialog onClose={closeDialog} />) : null}
         {dialog === "login"
           ? renderDialog(
               <LoginDialog
@@ -109,14 +132,23 @@ export function AccountSidebarEntry({ isCompact = false }: { isCompact?: boolean
           isCompact ? "justify-center px-0" : "justify-start px-3"
         } border-transparent text-chrome-muted hover:border-chrome-border hover:bg-chrome-control/55 hover:text-chrome-foreground`}
         type="button"
-        onClick={() => setDialog("login")}
+        onClick={() => {
+          if ((feedbackInbox?.messages.length ?? 0) > 0 || feedbackInboxError) {
+            setDialog("inbox");
+            return;
+          }
+          setForceReauthentication(true);
+          setDialog("login");
+        }}
       >
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-xl border border-chrome-border/70 bg-chrome-control/55">
+        <span className="relative flex size-7 shrink-0 items-center justify-center rounded-xl border border-chrome-border/70 bg-chrome-control/55">
           <AccountIcon className="size-4" />
+          {unreadFeedbackCount > 0 ? <span aria-label={t("有未读反馈回复")} className="absolute -right-1 -top-1 size-2.5 rounded-full bg-danger ring-2 ring-chrome" /> : null}
         </span>
         {!isCompact ? t("账户") : null}
       </button>
 
+      {dialog === "inbox" ? renderDialog(<FeedbackInboxDialog onClose={closeDialog} />) : null}
       {dialog === "login"
         ? renderDialog(
             <LoginDialog

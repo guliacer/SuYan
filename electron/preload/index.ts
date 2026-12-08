@@ -34,6 +34,7 @@ import type {
   FfmpegInstallProgress,
   ImportProgress,
   IpcResult,
+  AppUpdateCheckData,
   ModuleInstallProgress,
   SuyanApi,
   RecommendationPreferences,
@@ -41,6 +42,7 @@ import type {
 } from "../../src/types/suyanApi";
 import { IpcChannelName } from "../shared/ipcChannels";
 import type { AccountPublicStatus } from "../../src/features/account/types/account";
+import type { WebAssistantNavigationState } from "../../src/features/library/types/webAssistant";
 import type { UpscaleDropboxScanResult, UpscaleProgressEvent } from "../../src/features/upscale/types";
 
 const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => {
@@ -54,7 +56,8 @@ const suyanApi: SuyanApi = {
   logStartupEvent: (event, details = {}) => ipcRenderer.send(IpcChannelName.AppStartupLog, event, details),
   openExternalUrl: (url: string) => invoke(IpcChannelName.AppOpenExternalUrl, url),
   openDataDirectory: () => invoke(IpcChannelName.AppOpenDataDirectory),
-  checkForUpdates: () => invoke(IpcChannelName.AppUpdateCheck),
+  checkForUpdates: () => invoke<IpcResult<AppUpdateCheckData>>(IpcChannelName.AppUpdateCheck),
+  readAppUpdateBackupSources: () => invoke<IpcResult<NonNullable<AppUpdateCheckData["backupSources"]>>>(IpcChannelName.AppUpdateBackupSourcesRead),
   readAppUpdatePreferences: () => invoke(IpcChannelName.AppUpdatePreferencesRead),
   saveAppUpdatePreferences: (preferences) => invoke(IpcChannelName.AppUpdatePreferencesSave, preferences),
   readRecommendationPreferences: () => invoke(IpcChannelName.RecommendationPreferencesRead),
@@ -192,6 +195,7 @@ const suyanApi: SuyanApi = {
   importReferenceImageFromUrl: (itemId: string, url: string) =>
     invoke(IpcChannelName.VideoReferenceImageImportUrl, itemId, url),
   submitToGallery: (input: GallerySubmissionInput) => invoke(IpcChannelName.GallerySubmit, input),
+  quickLoginGallery: () => invoke(IpcChannelName.GalleryQuickLogin),
   exportZip: (itemIds: string[], authorChoice?: "keep" | "associate") =>
     invoke(IpcChannelName.ArchiveExportZip, itemIds, authorChoice),
   onExportProgress: (callback) => {
@@ -230,6 +234,12 @@ const suyanApi: SuyanApi = {
   generateImagesWithDoubaoWeb: (payload: AiImageGenerationPayload) =>
     invoke(IpcChannelName.DoubaoWebCanvasGenerate, payload),
   prepareWebAssistant: (input) => invoke(IpcChannelName.WebAssistantPrepare, input),
+  goBackWebAssistant: (platform, customUrl) => invoke(IpcChannelName.WebAssistantGoBack, platform, customUrl),
+  onWebAssistantNavigationChanged: (callback) => {
+    const handler = (_event: unknown, state: unknown) => callback(state as WebAssistantNavigationState);
+    ipcRenderer.on(IpcChannelName.WebAssistantNavigationChanged, handler);
+    return () => ipcRenderer.removeListener(IpcChannelName.WebAssistantNavigationChanged, handler);
+  },
   setWebAssistantBounds: (payload) => invoke(IpcChannelName.WebAssistantBounds, payload),
   showWebAssistant: (platform, customUrl) => invoke(IpcChannelName.WebAssistantShow, platform, customUrl),
   setWebAssistantVisibility: (visible, scope) => invoke(IpcChannelName.WebAssistantVisibility, visible, scope),
@@ -366,6 +376,10 @@ const suyanApi: SuyanApi = {
     invoke(IpcChannelName.AccountUnlinkIdentity, provider),
   accountLogout: () => invoke(IpcChannelName.AccountLogout),
   accountRefresh: () => invoke(IpcChannelName.AccountRefresh),
+  accountReadCenter: (force) => invoke(IpcChannelName.AccountReadCenter, force),
+  accountReadFeedbackInbox: (force) => invoke(IpcChannelName.AccountReadFeedbackInbox, force),
+  accountReadFeedbackMessage: (id) => invoke(IpcChannelName.AccountReadFeedbackMessage, id),
+  accountOpenManagement: () => invoke(IpcChannelName.AccountOpenManagement),
   accountUpdateProfile: (input) => invoke(IpcChannelName.AccountUpdateProfile, input),
   accountChooseAvatar: () => invoke(IpcChannelName.AccountChooseAvatar),
   accountRemoveAvatar: () => invoke(IpcChannelName.AccountRemoveAvatar),

@@ -1,0 +1,5 @@
+{
+  "bucket": "suyan-updates",
+  "prefix": "suyan-updates",
+  "manifestBaseUrl": "https://updates.guliacer.dpdns.org/suyan-updates"
+}

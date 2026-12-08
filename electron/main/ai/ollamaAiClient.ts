@@ -11,12 +11,13 @@ import type {
 } from "../../../src/features/library/types/ai";
 import { normalizeAiBaseUrlForProvider } from "../../../src/features/library/utils/aiBaseUrl";
 import { AppError } from "../ipc/errors";
+import { logger } from "../appLogger";
 import {
   buildImageAnalysisUserText,
   buildPromptCategoryAnalysisUserText,
   buildPromptOptimizationScopeInstructions,
   buildPromptTagsAnalysisUserText,
-  buildSystemAnalysisContent,
+  buildAnalysisSystemContent,
   parseRemoteOptimizedPromptContent,
   parseRemotePromptAnalysisV2Content,
   parseRemotePromptTitleContent,
@@ -31,7 +32,7 @@ type OllamaMessage = {
 };
 
 type OllamaChatOptions = {
-  format?: "json";
+  format?: "json" | Record<string, unknown>;
   /** Disable Ollama thinking output when the feature requires a clean user-facing result. */
   think?: boolean;
   temperature?: number;
@@ -39,7 +40,11 @@ type OllamaChatOptions = {
   timeoutMs?: number;
 };
 
-const ollamaRequestTimeoutMs = 120_000;
+const ollamaRequestTimeoutMs = 20_000;
+const ollamaChatRequestTimeoutMs = 300_000;
+// Local runners may have a single inference slot. Keep queued chat requests out
+// of the transport timeout so a parallel UI batch cannot time out while waiting.
+const ollamaChatQueues = new Map<string, Promise<void>>();
 const ollamaModelShowConcurrency = 4;
 const ollamaVisionModelPattern = /(?:llava|bakllava|mllama|llama3\.2[-_:]?vision|qwen(?:2(?:\.5)?|3)?[-_.]?vl|minicpm[-_]?v|moondream|internvl|phi[-_.]?3\.5[-_.]?vision|pixtral|gemma3:(?:4b|12b|27b)|glm[-_]?4v|vision|visual|multimodal)/i;
 
@@ -177,18 +182,70 @@ export async function testOllamaConnection(settings: AiProviderSettings): Promis
   return { connected: true };
 }
 
+const combinedAnalysisFormat: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  required: ["schemaVersion", "title", "summary", "categories", "tags", "safety"],
+  properties: {
+    schemaVersion: { type: "integer", const: 2 },
+    title: { type: "string", maxLength: 80 },
+    summary: { type: "string", maxLength: 160 },
+    categories: {
+      type: "array", maxItems: 10,
+      items: {
+        type: "object", additionalProperties: false,
+        required: ["label", "confidence", "evidence", "primary"],
+        properties: {
+          label: { type: "string", minLength: 1, maxLength: 40 },
+          confidence: { type: "number", minimum: 0, maximum: 1 },
+          evidence: { type: "array", minItems: 1, maxItems: 1, items: { type: "string", minLength: 1, maxLength: 48 } },
+          primary: { type: "boolean" },
+        },
+      },
+    },
+    tags: {
+      type: "array", maxItems: 15,
+      items: {
+        type: "object", additionalProperties: false,
+        required: ["label", "group", "dimension", "confidence", "evidence"],
+        properties: {
+          label: { type: "string", minLength: 1, maxLength: 40 },
+          group: { type: "string", maxLength: 80 },
+          dimension: { type: "string", enum: ["subject", "scene", "style", "composition", "lighting", "color", "mood", "technique", "era", "other"] },
+          confidence: { type: "number", minimum: 0, maximum: 1 },
+          evidence: { type: "array", minItems: 1, maxItems: 1, items: { type: "string", minLength: 1, maxLength: 48 } },
+        },
+      },
+    },
+    safety: {
+      type: "object", additionalProperties: false,
+      required: ["rating", "confidence", "evidence"],
+      properties: {
+        rating: { type: "string", const: "unknown" },
+        confidence: { type: "number", const: 0 },
+        evidence: { type: "array", maxItems: 0, items: { type: "string" } },
+      },
+    },
+  },
+};
+
 export async function analyzePromptWithOllama(
   settings: AiProviderSettings,
   payload: AiAnalyzePromptPayload,
 ): Promise<RemotePromptAnalysisV2> {
-  const system = appendCustomInstructions(buildSystemAnalysisContent(payload.target), payload.customInstructions);
+  const system = buildAnalysisSystemContent(payload);
   const user = await buildOllamaAnalysisMessage(payload);
   const content = await requestOllamaChat(settings, [
     { role: "system", content: system },
     user,
-  ], { format: "json", temperature: 0.1, numPredict: 6000 });
+  ], {
+    format: payload.includeTags ? combinedAnalysisFormat : "json",
+    think: false, temperature: payload.includeTags ? 0 : 0.1, numPredict: 6000,
+    // A joint result decodes both arrays; leave room for local model cold loading.
+    timeoutMs: ollamaChatRequestTimeoutMs,
+  });
 
-  return parseRemotePromptAnalysisV2Content(content, payload.target);
+  return parseRemotePromptAnalysisV2Content(content, payload.target, payload.includeTags);
 }
 
 export async function optimizePromptWithOllama(
@@ -317,20 +374,63 @@ async function requestOllamaChat(
     messages,
     stream: false,
     ...(options.format ? { format: options.format } : {}),
-    ...(typeof options.think === "boolean" ? { think: options.think } : {}),
+    think: options.think ?? false,
     options: {
       temperature: options.temperature ?? 0.2,
       num_predict: options.numPredict ?? 2000,
     },
   };
 
-  const response = await requestOllamaJson(baseUrl, "/api/chat", {
-    body: JSON.stringify(body),
-    method: "POST",
-    timeoutMs: options.timeoutMs,
+  const queuedAt = Date.now();
+  return enqueueOllamaChat(baseUrl, async () => {
+    const startedAt = Date.now();
+    const queueWaitMs = startedAt - queuedAt;
+    logger.info("ai", "ollama:chat:start", {
+      model,
+      queueWaitMs,
+      think: options.think ?? false,
+      numPredict: options.numPredict ?? 2000,
+    });
+    try {
+      const response = await requestOllamaJson(baseUrl, "/api/chat", {
+        body: JSON.stringify(body),
+        method: "POST",
+        timeoutMs: options.timeoutMs ?? ollamaChatRequestTimeoutMs,
+      });
+      const content = parseOllamaChatResponse(response);
+      logger.info("ai", "ollama:chat:done", {
+        model,
+        queueWaitMs,
+        durationMs: Date.now() - startedAt,
+        doneReason: isRecord(response) ? normalizeString(response.done_reason) : "",
+        contentChars: content.length,
+      });
+      return content;
+    } catch (error) {
+      logger.error("ai", "ollama:chat:failed", {
+        model,
+        queueWaitMs,
+        durationMs: Date.now() - startedAt,
+        code: error instanceof AppError ? error.code : "AI_OLLAMA_REQUEST_FAILED",
+        message: error instanceof Error ? error.message : "Ollama 请求失败。",
+      });
+      throw error;
+    }
   });
+}
 
-  return parseOllamaChatResponse(response);
+function enqueueOllamaChat<T>(baseUrl: string, request: () => Promise<T>): Promise<T> {
+  const previous = ollamaChatQueues.get(baseUrl) ?? Promise.resolve();
+  const result = previous.then(request);
+  // A failed request must release the next one, including after a timeout.
+  const settled = result.then(() => undefined, () => undefined);
+  ollamaChatQueues.set(baseUrl, settled);
+  void settled.then(() => {
+    if (ollamaChatQueues.get(baseUrl) === settled) {
+      ollamaChatQueues.delete(baseUrl);
+    }
+  });
+  return result;
 }
 
 /**

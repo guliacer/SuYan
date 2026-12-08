@@ -77,16 +77,24 @@ export async function analyzePromptWithRemoteAi(
     payload.apiModelId,
     payload.customInstructions,
   );
+  const customInstructions = payload.includeTags
+    ? [
+        "【分类补充规则】以下规则仅约束 categories 中的分类选择：",
+        runtime.customInstructions,
+        "【标签补充规则】以下规则仅约束 tags 中的特征标签：",
+        resolveAiActionCustomInstructions(settings, payload.target === "image-category" ? "image-tags" : "prompt-tags"),
+      ].join("\n\n")
+    : runtime.customInstructions;
   const requiredCapability: AiProviderModelCapability = isImageAnalysisTarget(payload.target) ? "vision" : "text";
   assertOllamaModelCapability(runtime.settings, requiredCapability);
   const analysis = runtime.settings.provider === "ollama"
     ? await analyzePromptWithOllama(runtime.settings, {
         ...payload,
-        customInstructions: runtime.customInstructions,
+        customInstructions,
       })
     : await analyzePromptRemotely(runtime.settings, {
         ...payload,
-        customInstructions: runtime.customInstructions,
+        customInstructions,
       });
 
   return { analysis };
@@ -553,6 +561,9 @@ function isAnalyzePayload(input: unknown): input is AiAnalyzePromptPayload {
   return (
     isRecord(input) &&
     isAnalyzeTarget(input.target) &&
+    (input.includeTags === undefined ||
+      (typeof input.includeTags === "boolean" &&
+        (input.target === "image-category" || input.target === "prompt-category"))) &&
     isOptionalString(input.apiProfileId) &&
     isOptionalString(input.apiModelId) &&
     isOptionalString(input.customInstructions) &&

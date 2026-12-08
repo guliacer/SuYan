@@ -12,6 +12,14 @@ export class AccountError extends AppError {
   }
 }
 
+/** A callback for an ended/unrelated transaction must not disturb the current UI. */
+export class IgnoredOAuthCallbackError extends AccountError {
+  constructor() {
+    super(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "此登录事务已结束，请继续当前登录。");
+    this.name = "IgnoredOAuthCallbackError";
+  }
+}
+
 const ACCOUNT_ERROR_CODE_VALUES = new Set<string>(Object.values(ACCOUNT_ERROR_CODES));
 
 /** 校验外部（后端 / 配置 / IPC）提供的错误码是否属于账号系统白名单。 */

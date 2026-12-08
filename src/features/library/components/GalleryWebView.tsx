@@ -1,9 +1,10 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { AlertCircle, ExternalLink, Images, LoaderCircle, RefreshCw } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { AlertCircle, ArrowLeft, ExternalLink, Images, LoaderCircle, LogIn, RefreshCw } from "lucide-react";
 import { IconTooltipButton } from "@/components/ui/IconTooltipButton";
 import { useLocale } from "@/components/LocaleProvider";
 import { WEB_ASSISTANT_GALLERY_URL, type WebAssistantBounds, type WebAssistantTargetId } from "../types/webAssistant";
 import { useWebAssistantOverlay } from "../hooks/useWebAssistantOverlay";
+import { useAccountStatus } from "@/features/account/store/useAccountStore";
 
 export const GALLERY_RECOMMENDATIONS_URL = WEB_ASSISTANT_GALLERY_URL;
 
@@ -16,6 +17,7 @@ type GalleryWebViewProps = {
 };
 
 type GalleryLoadState = "loading" | "ready" | "error";
+type GalleryQuickLoginState = "idle" | "pending" | "failed" | "succeeded";
 
 function readBounds(element: HTMLDivElement): WebAssistantBounds | null {
   const rect = element.getBoundingClientRect();
@@ -28,9 +30,18 @@ export function GalleryWebView({ isFeatureGuideOpen, isImportMenuOpen, isApplica
   const [loadState, setLoadState] = useState<GalleryLoadState>("loading");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [canGoBack, setCanGoBack] = useState(false);
+  const [quickLoginState, setQuickLoginState] = useState<GalleryQuickLoginState>("idle");
+  const accountStatus = useAccountStatus();
   const hostRef = useRef<HTMLDivElement | null>(null);
   const hasOverlay = isFeatureGuideOpen || isImportMenuOpen || isApplicationOverlayOpen;
   const webSnapshot = useWebAssistantOverlay(hasOverlay, galleryTargetId, GALLERY_RECOMMENDATIONS_URL);
+
+  useEffect(() => window.suyanApi.onWebAssistantNavigationChanged((state) => {
+    if (state.platform === galleryTargetId && state.customUrl === GALLERY_RECOMMENDATIONS_URL) {
+      setCanGoBack(state.canGoBack);
+    }
+  }), []);
 
   const syncBounds = useCallback(async () => {
     const host = hostRef.current;
@@ -59,6 +70,7 @@ export function GalleryWebView({ isFeatureGuideOpen, isImportMenuOpen, isApplica
       });
       if (disposed) return;
       if (!prepared.ok) throw new Error(prepared.error.message);
+      setCanGoBack(prepared.data.canGoBack);
       await syncBounds();
       if (disposed) return;
       const shown = await window.suyanApi.showWebAssistant(galleryTargetId, GALLERY_RECOMMENDATIONS_URL);
@@ -88,6 +100,20 @@ export function GalleryWebView({ isFeatureGuideOpen, isImportMenuOpen, isApplica
   }, [reloadKey, syncBounds, t]);
 
   const handleRefresh = () => setReloadKey((value) => value + 1);
+  const handleQuickLogin = async () => {
+    setQuickLoginState("pending");
+    try {
+      const result = await window.suyanApi.quickLoginGallery();
+      setQuickLoginState(result.ok ? "succeeded" : "failed");
+    } catch {
+      setQuickLoginState("failed");
+    }
+  };
+  const handleGoBack = async () => {
+    setCanGoBack(false);
+    const result = await window.suyanApi.goBackWebAssistant(galleryTargetId, GALLERY_RECOMMENDATIONS_URL);
+    if (result.ok && !result.data.navigated) setCanGoBack(result.data.canGoBack);
+  };
   const handleOpenExternal = async () => {
     const result = await window.suyanApi.openExternalUrl(GALLERY_RECOMMENDATIONS_URL);
     if (!result.ok) {
@@ -107,14 +133,42 @@ export function GalleryWebView({ isFeatureGuideOpen, isImportMenuOpen, isApplica
         </span>
         <div className="min-w-0">
           <p className="truncate text-xs font-semibold text-foreground">{t("素言画廊")}</p>
-          <p className={`truncate text-[10px] ${loadState === "error" ? "text-danger" : "text-muted"}`}>
-            {loadState === "loading" ? t("正在连接画廊") : loadState === "error" ? t("画廊加载失败") : t("已连接画廊")}
+          <p className={`truncate text-[10px] ${loadState === "error" || quickLoginState === "failed" ? "text-danger" : "text-muted"}`}>
+            {quickLoginState === "pending"
+              ? t("正在使用素言账号登录画廊")
+              : quickLoginState === "failed"
+                ? t("画廊快捷登录失败，请重试。")
+                : quickLoginState === "succeeded"
+                  ? t("已使用素言账号登录画廊")
+                  : loadState === "loading" ? t("正在连接画廊") : loadState === "error" ? t("画廊加载失败") : t("已连接画廊")}
           </p>
         </div>
         <span className="hidden min-w-0 flex-1 truncate text-[11px] text-muted min-[720px]:block">
           {GALLERY_RECOMMENDATIONS_URL}
         </span>
         <div data-feature-guide="gallery-recommendations-actions" className="ml-auto flex shrink-0 items-center gap-1">
+          {accountStatus === "authenticated" ? (
+            <IconTooltipButton
+              ariaLabel={t("使用素言账号登录画廊")}
+              disabled={quickLoginState === "pending"}
+              icon={quickLoginState === "pending" ? <LoaderCircle size={14} className="animate-spin" /> : <LogIn size={14} />}
+              label={t("快捷登录画廊")}
+              size="sm"
+              tooltipPlacement="below"
+              variant="ghost"
+              onClick={() => void handleQuickLogin()}
+            />
+          ) : null}
+          <IconTooltipButton
+            ariaLabel={t("返回上一页")}
+            disabled={!canGoBack}
+            icon={<ArrowLeft size={14} />}
+            label={t("返回上一页")}
+            size="sm"
+            tooltipPlacement="below"
+            variant="ghost"
+            onClick={() => void handleGoBack()}
+          />
           <IconTooltipButton
             ariaLabel={t("刷新画廊")}
             disabled={loadState === "loading"}

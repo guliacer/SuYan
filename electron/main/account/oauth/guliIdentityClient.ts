@@ -13,6 +13,9 @@ import {
   ACCOUNT_LOGIN_PROVIDER_IDS,
   ACCOUNT_ERROR_CODES,
   type AccountErrorCode,
+  type AccountApplicationUsage,
+  type AccountSubject,
+  type IdentityAccountSecurity,
   type AccountIdentity,
   type AccountOAuthPrompt,
   type AccountLoginProviderId,
@@ -21,6 +24,7 @@ import {
   type AccountUser,
 } from "../../../../src/features/account/types/account";
 import { AccountError } from "../errors";
+import { StaleTokenRefreshError } from "../tokenManager";
 import { logger } from "../../appLogger";
 import { readGuliIdentityConfigValue } from "./guliIdentityConfig";
 import {
@@ -30,6 +34,8 @@ import {
 
 export const GULI_IDENTITY_PROVIDER = "guli" as const;
 export const DEFAULT_GULI_IDENTITY_ISSUER = "https://auth.guliacer.dpdns.org";
+export const DEFAULT_GULI_IDENTITY_CLIENT_ID = "guli_suyan_desktop_public_v1";
+export const DEFAULT_GULI_IDENTITY_LOGOUT_REDIRECT_URI = "suyan://oauth/logout-callback";
 export const DEFAULT_GULI_IDENTITY_REDIRECT_URI = "suyan://oauth/callback";
 export const DEFAULT_GULI_IDENTITY_SCOPES = "openid email profile offline_access";
 
@@ -61,7 +67,7 @@ export function getGuliIdentityConfig(): GuliIdentityConfig {
   const issuer =
     readGuliIdentityConfigValue("GULI_IDENTITY_ISSUER") ||
     DEFAULT_GULI_IDENTITY_ISSUER;
-  const clientId = readGuliIdentityConfigValue("GULI_IDENTITY_CLIENT_ID");
+  const clientId = readGuliIdentityConfigValue("GULI_IDENTITY_CLIENT_ID") || DEFAULT_GULI_IDENTITY_CLIENT_ID;
   const redirectUri =
     readGuliIdentityConfigValue("GULI_IDENTITY_REDIRECT_URI") ||
     DEFAULT_GULI_IDENTITY_REDIRECT_URI;
@@ -70,16 +76,16 @@ export function getGuliIdentityConfig(): GuliIdentityConfig {
       DEFAULT_GULI_IDENTITY_SCOPES,
   );
 
-  if (!isHttpsUrl(issuer)) {
+  if (issuer !== DEFAULT_GULI_IDENTITY_ISSUER) {
     throw new AccountError(
       ACCOUNT_ERROR_CODES.PROVIDER_UNAVAILABLE,
-      "登录服务 issuer 必须使用 HTTPS。",
+      "登录服务 issuer 与已登记的可信地址不一致。",
     );
   }
-  if (!clientId) {
+  if (clientId !== DEFAULT_GULI_IDENTITY_CLIENT_ID) {
     throw new AccountError(
       ACCOUNT_ERROR_CODES.PROVIDER_UNAVAILABLE,
-      "尚未配置登录服务 client_id。",
+      "登录服务 client_id 与素言桌面公共客户端不一致。",
     );
   }
   if (!isAllowedRedirectUri(redirectUri)) {
@@ -89,6 +95,9 @@ export function getGuliIdentityConfig(): GuliIdentityConfig {
     );
   }
 
+  if (DEFAULT_GULI_IDENTITY_SCOPES.split(" ").some((scope) => !scopes.split(" ").includes(scope))) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.SCOPE_INSUFFICIENT, "登录授权缺少 openid、email、profile 或 offline_access 范围，请重新登录。");
+  }
   return { issuer: trimTrailingSlash(issuer), clientId, redirectUri, scopes };
 }
 
@@ -150,13 +159,14 @@ export async function buildGuliAuthorizationUrl(input: {
 
 export async function exchangeGuliAuthorizationCode(
   rawUrl: string,
-  checks: { state: string; nonce: string; codeVerifier: string },
+  checks: { state: string; nonce: string; codeVerifier: string; assertCurrent?: () => void },
 ): Promise<AccountSession> {
   const config = getGuliIdentityConfig();
   const client = await getGuliClient(config);
   let tokenSet: TokenSet;
 
   try {
+    checks.assertCurrent?.();
     const parameters = client.callbackParams(rawUrl);
     tokenSet = await client.callback(config.redirectUri, parameters, {
       state: checks.state,
@@ -167,10 +177,12 @@ export async function exchangeGuliAuthorizationCode(
     throw mapOidcError(error, "登录服务授权回调校验失败。");
   }
 
-  return sessionFromValidatedTokens(client, tokenSet, config.issuer);
+  checks.assertCurrent?.();
+  return sessionFromValidatedTokens(client, tokenSet, config.issuer, checks.assertCurrent);
 }
 
-async function sessionFromValidatedTokens(client: Client, tokenSet: TokenSet, issuer: string): Promise<AccountSession> {
+async function sessionFromValidatedTokens(client: Client, tokenSet: TokenSet, issuer: string, assertCurrent: () => void = () => undefined): Promise<AccountSession> {
+  assertCurrent();
   const claims = readVerifiedClaims(tokenSet);
   const subject = typeof claims.sub === "string" ? claims.sub.trim() : "";
   if (!subject || claims.iss !== issuer) {
@@ -195,16 +207,20 @@ async function sessionFromValidatedTokens(client: Client, tokenSet: TokenSet, is
   }
 
   const claimedUser = await claimsToUser(client, tokenSet, claims, issuer);
+  assertCurrent();
   let user = claimedUser;
   if (process.env.NODE_ENV !== "test") {
     try {
-      user = await enrichGuliUserProfile(accessToken, claimedUser);
-    } catch {
+      user = await enrichGuliUserProfile(accessToken, claimedUser, assertCurrent);
+    } catch (error) {
+      assertCurrent();
+      if (isPermanentGuliFailure(error)) throw error;
       // OIDC 已完成身份校验；资料同步失败不应阻断登录。头像仍尽力缓存。
-      user = await cacheFallbackAvatar(claimedUser);
+      user = await cacheFallbackAvatar(claimedUser, assertCurrent);
     }
   }
 
+  assertCurrent();
   return {
     user,
     accessToken,
@@ -235,18 +251,21 @@ export async function startGuliDeviceAuthorization() {
     handle.abort();
     throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR, "身份服务返回的设备授权信息无效。");
   }
+  let aborted = false;
+  const assertActive = () => { if (aborted) throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_CANCELLED, "设备授权已取消。"); };
   return {
     userCode: handle.user_code,
     verificationUri: uri,
     expiresAt: Date.now() + handle.expires_in * 1000,
-    abort: () => handle.abort(),
+    abort: () => { aborted = true; handle.abort(); },
     wait: async (): Promise<AccountSession> => {
       try {
         // openid-client handles pending/slow_down and verifies the ID token
         // signature, issuer, audience and expiry before returning it.
         const tokens = await handle.poll();
         if (!tokens.id_token) throw new Error("missing ID token");
-        const session = await sessionFromValidatedTokens(client, tokens, config.issuer);
+        assertActive();
+        const session = await sessionFromValidatedTokens(client, tokens, config.issuer, assertActive);
         const amr = tokens.claims().amr ?? [];
         const loginProvider = (["google", "linuxdo", "github"] as const).find((id) => amr.includes(id));
         return { ...session, loginProvider: loginProvider ?? "email" };
@@ -269,11 +288,90 @@ export async function startGuliDeviceAuthorization() {
 export async function fetchGuliAccountUser(
   accessToken: string,
   fallbackUser: AccountUser,
+  assertCurrent: () => void = () => undefined,
 ): Promise<AccountUser> {
   if (!accessToken) {
     throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "缺少登录访问令牌。");
   }
-  return enrichGuliUserProfile(accessToken, fallbackUser);
+  return enrichGuliUserProfile(accessToken, fallbackUser, assertCurrent);
+}
+
+/** Only this response-derived, trusted origin may be opened for account management. */
+export function validateGuliManageUrl(value: unknown): string {
+  let url: URL;
+  try { url = new URL(typeof value === "string" ? value : ""); } catch {
+    throw new AccountError(ACCOUNT_ERROR_CODES.MANAGEMENT_URL_INVALID, "统一账户管理地址无效，请稍后刷新重试。");
+  }
+  if (url.protocol !== "https:" || url.origin !== DEFAULT_GULI_IDENTITY_ISSUER || url.username || url.password) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.MANAGEMENT_URL_INVALID, "统一账户管理地址不属于可信的身份服务。");
+  }
+  return url.href;
+}
+
+export function getGuliAccountSubject(user: AccountUser): AccountSubject {
+  const issuer = getGuliIdentityConfig().issuer;
+  const identity = user.identities?.find((entry) => entry.provider === "guli" && entry.issuer === issuer);
+  const prefix = issuer + "#";
+  const subject = identity?.providerUserId ?? (user.uid.startsWith(prefix) ? user.uid.slice(prefix.length) : "");
+  if (!subject || user.uid !== prefix + subject) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "账户资料与原登录身份不一致，请重新登录。");
+  }
+  return { issuer, subject };
+}
+
+function strictAccountData(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalidAccountResponse();
+  const root = value as Record<string, unknown>;
+  if (root.ok !== true || !root.data || typeof root.data !== "object" || Array.isArray(root.data)) throw invalidAccountResponse();
+  return root.data as Record<string, unknown>;
+}
+
+function invalidAccountResponse(): AccountError {
+  return new AccountError(ACCOUNT_ERROR_CODES.NETWORK_ERROR, "身份服务返回的账户数据不完整，请稍后重试。");
+}
+
+function isAccountTimestamp(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+function stringList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string" && entry.length > 0);
+}
+
+export async function fetchGuliAccountSecurity(accessToken: string, expected: AccountSubject): Promise<IdentityAccountSecurity> {
+  const data = strictAccountData(await requestGuliJson(getGuliIdentityConfig(), "/v1/account/security", accessToken, { method: "GET" }));
+  if (data.userId !== expected.subject || expected.issuer !== DEFAULT_GULI_IDENTITY_ISSUER) {
+    throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "安全状态与原登录身份不一致，请重新登录。");
+  }
+  if ((data.email !== null && typeof data.email !== "string") || typeof data.emailVerified !== "boolean"
+      || typeof data.passwordSet !== "boolean" || (data.displayName !== null && typeof data.displayName !== "string")
+      || data.csrfToken !== null || data.recentLogin !== false || !stringList(data.loginMethods) || !stringList(data.availableProviders)) {
+    throw invalidAccountResponse();
+  }
+  return {
+    userId: data.userId as string, email: data.email, emailVerified: data.emailVerified,
+    passwordSet: data.passwordSet, displayName: data.displayName,
+    manageUrl: validateGuliManageUrl(data.manageUrl), csrfToken: null, recentLogin: false,
+    loginMethods: [...data.loginMethods], availableProviders: [...data.availableProviders],
+  };
+}
+
+export async function fetchGuliAccountApplications(accessToken: string): Promise<AccountApplicationUsage[]> {
+  const data = strictAccountData(await requestGuliJson(getGuliIdentityConfig(), "/v1/account/applications", accessToken, { method: "GET" }));
+  if (!Array.isArray(data.applications)) throw invalidAccountResponse();
+  const clientIds = new Set<string>();
+  return data.applications.map((value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw invalidAccountResponse();
+    const row = value as Record<string, unknown>;
+    if (typeof row.clientId !== "string" || !row.clientId || clientIds.has(row.clientId)
+        || typeof row.name !== "string" || !row.name || !isAccountTimestamp(row.firstUsedAt)
+        || !isAccountTimestamp(row.lastUsedAt) || typeof row.authorizationActive !== "boolean" || typeof row.available !== "boolean") {
+      throw invalidAccountResponse();
+    }
+    clientIds.add(row.clientId);
+    return { clientId: row.clientId, name: row.name, firstUsedAt: row.firstUsedAt, lastUsedAt: row.lastUsedAt,
+      authorizationActive: row.authorizationActive, available: row.available };
+  });
 }
 
 export async function updateGuliAccountProfile(
@@ -307,7 +405,7 @@ export async function uploadGuliAccountAvatar(
     throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "缺少登录访问令牌。");
   }
   const config = getGuliIdentityConfig();
-  await requestGuliResponse(config, GULI_AVATAR_PATH, accessToken, {
+  await requestGuliJson(config, GULI_AVATAR_PATH, accessToken, {
     method: "PUT",
     body: bytes,
     contentType,
@@ -319,7 +417,7 @@ export async function deleteGuliAccountAvatar(accessToken: string): Promise<void
     throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "缺少登录访问令牌。");
   }
   const config = getGuliIdentityConfig();
-  await requestGuliResponse(config, GULI_AVATAR_PATH, accessToken, { method: "DELETE" });
+  await requestGuliJson(config, GULI_AVATAR_PATH, accessToken, { method: "DELETE" });
 }
 
 /** Main-process-only account backup key contract; never derive keys from public UID. */
@@ -334,8 +432,8 @@ export async function requestGuliBackupKey(accessToken: string, keyId?: string):
   if (response.status === 404 || response.status === 405 || response.status === 501) {
     throw new AccountError(ACCOUNT_ERROR_CODES.PROVIDER_UNAVAILABLE, "Guli Identity 尚未启用账户加密备份，或此备份密钥不可用。请升级身份服务后重试；也可使用原有密码加密备份。");
   }
-  if (!response.ok) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "账户备份验证失败，请确认登录的是导出时的同一账户。");
-  const data = readDataRecord(await response.json());
+  if (!response.ok) throw new AccountError(mapGuliErrorCode(response.status, false, undefined), "账户备份验证未完成，请重新登录或稍后重试。");
+  const data = readDataRecord(await parseGuliJsonResponse(response));
   if (!data || typeof data.subject !== "string" || !data.subject || typeof data.keyId !== "string" || !/^[A-Za-z0-9_-]{16,128}$/.test(data.keyId) || (keyId && data.keyId !== keyId) || typeof data.key !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(data.key)) {
     throw new AccountError(ACCOUNT_ERROR_CODES.NETWORK_ERROR, "账户备份密钥响应无效。");
   }
@@ -426,6 +524,7 @@ type GuliErrorResponse = {
 
 export async function refreshGuliSession(
   refreshToken: string,
+  expectedSubject?: AccountSubject,
 ): Promise<AccountTokenPayload> {
   if (!refreshToken) {
     throw new AccountError(
@@ -438,6 +537,12 @@ export async function refreshGuliSession(
   const client = await getGuliClient(config);
   try {
     const tokenSet = await client.refresh(refreshToken);
+    if (expectedSubject && tokenSet.id_token) {
+      const claims = tokenSet.claims();
+      if (claims.iss !== expectedSubject.issuer || claims.sub !== expectedSubject.subject) {
+        throw new AccountError(ACCOUNT_ERROR_CODES.REFRESH_FAILED, "续期凭据与原登录身份不一致，请重新登录。");
+      }
+    }
     if (!tokenSet.access_token) {
       throw new AccountError(
         ACCOUNT_ERROR_CODES.OAUTH_PROVIDER_ERROR,
@@ -656,6 +761,8 @@ type GuliProfile = {
   displayName: string | null;
   avatarUrl: string | null;
   identities: AccountIdentity[];
+  uid: string;
+  email: string | null;
 };
 
 type GuliAvatarMetadata = {
@@ -667,13 +774,17 @@ type GuliAvatarMetadata = {
 async function enrichGuliUserProfile(
   accessToken: string,
   fallbackUser: AccountUser,
+  assertCurrent: () => void = () => undefined,
 ): Promise<AccountUser> {
   const config = getGuliIdentityConfig();
   const profile = parseGuliProfile(
     await requestGuliJson(config, GULI_PROFILE_PATH, accessToken, { method: "GET" }),
   );
+  assertCurrent();
+  if (profile.uid !== fallbackUser.uid) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "账户资料与原登录身份不一致，请重新登录。");
   const user: AccountUser = {
     ...fallbackUser,
+    email: profile.email ?? undefined,
     ...(profile.displayName ? { username: profile.displayName } : {}),
     ...(profile.avatarUrl ? { avatarUrl: profile.avatarUrl } : {}),
     ...(profile.identities.length > 0
@@ -685,12 +796,15 @@ async function enrichGuliUserProfile(
     const avatarMetadata = parseGuliAvatarMetadata(
       await requestGuliJson(config, GULI_AVATAR_PATH, accessToken, { method: "GET" }),
     );
+    assertCurrent();
     if (avatarMetadata?.hasAvatar) {
       if (avatarMetadata.avatarUrl) {
         user.avatarUrl = avatarMetadata.avatarUrl;
       }
       const image = await requestGuliImage(config, GULI_AVATAR_IMAGE_PATH, accessToken);
+      assertCurrent();
       const cachedUrl = await cacheAccountAvatar(user.uid, image.bytes, image.contentType);
+      assertCurrent();
       if (cachedUrl) {
         user.avatarUrl = cachedUrl;
       }
@@ -698,12 +812,14 @@ async function enrichGuliUserProfile(
       await removeAccountAvatar(user.uid);
       delete user.avatarUrl;
     }
-  } catch {
+  } catch (error) {
+    assertCurrent();
+    if (isPermanentGuliFailure(error)) throw error;
     // Profile data remains useful when the optional avatar endpoint is unavailable.
   }
 
   if (user.avatarUrl && !isLocalAccountAvatarUrl(user.avatarUrl)) {
-    const cachedUser = await cacheFallbackAvatar(user);
+    const cachedUser = await cacheFallbackAvatar(user, assertCurrent);
     if (cachedUser.avatarUrl) {
       return cachedUser;
     }
@@ -711,7 +827,7 @@ async function enrichGuliUserProfile(
   return user;
 }
 
-async function cacheFallbackAvatar(user: AccountUser): Promise<AccountUser> {
+async function cacheFallbackAvatar(user: AccountUser, assertCurrent: () => void = () => undefined): Promise<AccountUser> {
   if (!user.avatarUrl || isLocalAccountAvatarUrl(user.avatarUrl)) {
     return user;
   }
@@ -729,7 +845,9 @@ async function cacheFallbackAvatar(user: AccountUser): Promise<AccountUser> {
     }
     const contentType = response.headers.get("content-type") ?? "";
     const bytes = await readLimitedImageBytes(response);
+    assertCurrent();
     const cachedUrl = await cacheAccountAvatar(user.uid, bytes, contentType);
+    assertCurrent();
     return cachedUrl
       ? { ...user, avatarUrl: cachedUrl }
       : { ...user, avatarUrl: undefined };
@@ -757,7 +875,10 @@ function parseGuliProfile(input: unknown): GuliProfile {
           data.preferredUsername,
         )
       : null;
+  if (!data || typeof data.uid !== "string" || !data.uid || (data.email !== null && typeof data.email !== "string")) throw invalidAccountResponse();
   return {
+    uid: data.uid,
+    email: data.email,
     displayName,
     avatarUrl: data
       ? firstHttpsUrl(data.avatarUrl, data.avatar, data.picture)
@@ -888,10 +1009,19 @@ async function requestGuliJson(
   init: { method: string; body?: string | Uint8Array; contentType?: string },
 ): Promise<unknown> {
   const response = await requestGuliResponse(config, apiPath, accessToken, init);
-  const text = await response.text();
+  return parseGuliJsonResponse(response);
+}
+
+async function parseGuliJsonResponse(response: Response): Promise<unknown> {
   try {
-    return text ? JSON.parse(text) : null;
-  } catch {
+    const text = await response.text();
+    const value: unknown = text ? JSON.parse(text) : null;
+    if (readDataRecord(value)?.reauthenticate === true) {
+      throw new AccountError(ACCOUNT_ERROR_CODES.REAUTHENTICATION_REQUIRED, "账户安全信息已更新，请重新登录。");
+    }
+    return value;
+  } catch (error) {
+    if (error instanceof AccountError) throw error;
     throw new AccountError(
       ACCOUNT_ERROR_CODES.NETWORK_ERROR,
       "登录服务返回了无法解析的数据。",
@@ -918,6 +1048,8 @@ async function requestGuliResponse(
 ): Promise<Response> {
   const response = await fetchWithTimeout(`${config.issuer}${apiPath}`, {
     method: init.method,
+    redirect: "error",
+    cache: "no-store",
     headers: {
       Authorization: `Bearer ${accessToken}`,
       ...(init.body ? { "Content-Type": init.contentType ?? "application/json" } : {}),
@@ -937,8 +1069,10 @@ async function requestGuliResponse(
     const code = mapGuliErrorCode(response.status, isLinkEndpoint, serverError?.code);
     throw new AccountError(
       code,
-      serverError?.message ??
-        (response.status === 404 && isLinkEndpoint
+      code === ACCOUNT_ERROR_CODES.TOKEN_EXPIRED ? "登录已失效，请重新登录。"
+        : code === ACCOUNT_ERROR_CODES.SCOPE_INSUFFICIENT ? "当前授权范围不足，请重新登录并授予账户资料权限。"
+        : code === ACCOUNT_ERROR_CODES.OAUTH_SERVICE_UNAVAILABLE ? "身份服务暂不可用，请稍后重试。"
+        : (response.status === 404 && isLinkEndpoint
           ? "当前登录服务尚未提供账号绑定接口。"
           : response.status === 404
             ? "登录服务资料接口不可用。"
@@ -953,6 +1087,9 @@ function mapGuliErrorCode(
   isLinkEndpoint: boolean,
   serverCode: string | undefined,
 ): AccountErrorCode {
+  if (status === 401) return ACCOUNT_ERROR_CODES.TOKEN_EXPIRED;
+  if (status === 403) return ACCOUNT_ERROR_CODES.SCOPE_INSUFFICIENT;
+  if (status === 503 || status === 429 || status >= 500) return ACCOUNT_ERROR_CODES.OAUTH_SERVICE_UNAVAILABLE;
   if (serverCode === "ACCOUNT_LINK_CONFLICT") {
     return ACCOUNT_ERROR_CODES.ALREADY_LINKED;
   }
@@ -964,9 +1101,6 @@ function mapGuliErrorCode(
   }
   if (serverCode === "INSUFFICIENT_SCOPE") {
     return ACCOUNT_ERROR_CODES.LINK_SCOPE_INSUFFICIENT;
-  }
-  if (status === 401) {
-    return ACCOUNT_ERROR_CODES.TOKEN_EXPIRED;
   }
   if (status === 404 && isLinkEndpoint) {
     return ACCOUNT_ERROR_CODES.LINK_NOT_SUPPORTED;
@@ -1001,30 +1135,23 @@ async function requestPublicResponse(url: string): Promise<Response> {
 }
 
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15_000);
   try {
     const fetchImpl = process.env.NODE_ENV === "test"
       ? globalThis.fetch
       : typeof net?.fetch === "function"
         ? net.fetch.bind(net)
         : globalThis.fetch;
-    return await fetchImpl(url, { ...init, signal: controller.signal });
+    // The signal remains active while JSON and image bodies are consumed.
+    return await fetchImpl(url, { ...init, signal: AbortSignal.timeout(GULI_OIDC_REQUEST_TIMEOUT_MS) });
   } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
-      throw new AccountError(
-        ACCOUNT_ERROR_CODES.NETWORK_ERROR,
-        "登录服务请求超时，请稍后再试。",
-      );
+    if (error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")) {
+      throw new AccountError(ACCOUNT_ERROR_CODES.NETWORK_ERROR, "登录服务请求超时，请稍后再试。");
     }
-    throw new AccountError(
-      ACCOUNT_ERROR_CODES.NETWORK_ERROR,
-      "无法连接登录服务，请检查网络与代理设置。",
-    );
-  } finally {
-    clearTimeout(timeoutId);
+    throw new AccountError(ACCOUNT_ERROR_CODES.NETWORK_ERROR, "无法连接登录服务，请检查网络与代理设置。");
   }
 }
+
+
 
 async function readLimitedImageBytes(response: Response): Promise<Uint8Array> {
   const contentLength = Number(response.headers.get("content-length") ?? "");
@@ -1097,6 +1224,12 @@ function readOidcConnectionFailure(error: unknown): OidcConnectionFailure | null
     return { kind: "network", retryable: true, networkCode };
   }
   return null;
+}
+
+export function isPermanentGuliFailure(error: unknown): boolean {
+  const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+  return error instanceof StaleTokenRefreshError || ([ACCOUNT_ERROR_CODES.TOKEN_EXPIRED, ACCOUNT_ERROR_CODES.TOKEN_INVALID,
+    ACCOUNT_ERROR_CODES.REFRESH_FAILED, ACCOUNT_ERROR_CODES.REAUTHENTICATION_REQUIRED] as readonly string[]).includes(code);
 }
 
 function mapOidcError(error: unknown, fallback: string): AccountError {

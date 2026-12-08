@@ -11,7 +11,7 @@ export type CanvasSizeMode = "auto" | "ratio" | "custom";
 export type CanvasPhase = "empty" | "thinking" | "generating" | "reveal" | "created";
 
 export type CanvasBaseResolution = "1k" | "2k" | "3k" | "4k";
-export type CanvasAspectRatio = "1:1" | "3:2" | "2:3" | "16:9" | "9:16" | "4:3" | "3:4" | "21:9";
+export type CanvasAspectRatio = "1:1" | "5:4" | "4:5" | "4:3" | "3:4" | "3:2" | "2:3" | "16:9" | "9:16" | "21:9";
 export type CanvasGenerationProvider = "api" | "doubao-web";
 
 export type DoubaoWebCanvasBounds = {

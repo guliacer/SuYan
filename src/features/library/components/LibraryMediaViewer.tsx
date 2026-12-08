@@ -293,7 +293,7 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
     const nextExpanded = initialPromptExpanded || getStoredViewerPromptExpanded();
     setIsPromptExpanded(nextExpanded);
     storeViewerPromptExpanded(nextExpanded);
-    setIsPromptPanelMounted(false);
+    // Repeated requests keep an expanded panel mounted; collapse resets it explicitly.
   }, [initialPromptExpanded, promptRequestToken]);
 
   useEffect(() => {

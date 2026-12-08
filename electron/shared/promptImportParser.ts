@@ -1,5 +1,5 @@
 import { matchGenerationModelLabel } from "../../src/features/library/utils/generationModels";
-import { compactAutomaticPromptTitle } from "../../src/features/prompts/utils/promptTitle";
+import { compactAutomaticPromptTitle, getPromptTitleFirstLine } from "../../src/features/prompts/utils/promptTitle";
 
 export type PromptImportDraft = {
   title: string;
@@ -260,7 +260,7 @@ export function mergePromptImportDrafts(...drafts: DraftPatch[]): PromptImportDr
 
   for (const draft of drafts) {
     if (!merged.title && draft.title) {
-      merged.title = cleanSingleLine(draft.title).slice(0, maxTitleLength);
+      merged.title = getPromptTitleFirstLine(draft.title).slice(0, maxTitleLength);
     }
 
     if (!merged.prompt && draft.prompt) {
@@ -5789,7 +5789,7 @@ function getRemoteMediaVariantScore(value: string): number {
 }
 
 function createTitleFromPrompt(prompt: string): string {
-  const line = normalizeImportText(prompt).split("\n").find((item) => item.trim()) ?? "未命名提示词";
+  const line = getPromptTitleFirstLine(prompt);
   const cleaned = cleanSingleLine(line)
     .replace(/^来源链接[:：]\s*/u, "")
     .replace(/^https?:\/\//i, "");

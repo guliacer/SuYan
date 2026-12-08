@@ -77,7 +77,6 @@ function writeIntegrityManifest(stageDir, sourcePackage) {
     packageName: sourcePackage.name,
     appId: (sourcePackage.build && sourcePackage.build.appId) || "local.suyan",
     author,
-    generatedAt: new Date().toISOString(),
     files,
   };
 

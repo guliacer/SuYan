@@ -1,7 +1,7 @@
 import type { LibraryItem } from "../types/library";
 import { isVideoMediaFile } from "./mediaFileTypes";
-import type { PromptCardData } from "./promptFilters";
-import { toPromptCardData } from "./promptFilters";
+import type { PromptCardData, PromptGroupIdentity } from "./promptFilters";
+import { toPromptGroupIdentity } from "./promptFilters";
 
 export type PromptImageGroup = {
   id: string;
@@ -85,10 +85,19 @@ export function resolvePromptGroupPatchItemIds(
     return [itemId];
   }
 
-  const baseGroupKey = getPromptImageGroupKey(toPromptCardData(baseItem));
+  const title = normalizeGroupText(baseItem.title);
+  const prompt = normalizeGroupText(baseItem.prompt);
+  const negativePrompt = normalizeGroupText(baseItem.negativePrompt);
+  const owner = baseItem.accountOwnerUid || null;
+  const baseGroupKey = getPromptImageGroupKey(toPromptGroupIdentity(baseItem));
 
   return items
-    .filter((item) => getPromptImageGroupKey(toPromptCardData(item)) === baseGroupKey)
+    // Reject unrelated content before running semantic tag normalization.
+    .filter((item) => normalizeGroupText(item.title) === title &&
+      normalizeGroupText(item.prompt) === prompt &&
+      normalizeGroupText(item.negativePrompt) === negativePrompt &&
+      (item.accountOwnerUid || null) === owner)
+    .filter((item) => getPromptImageGroupKey(toPromptGroupIdentity(item)) === baseGroupKey)
     .map((item) => item.id);
 }
 
@@ -115,7 +124,7 @@ function sortByPromptCardOrder(
   );
 }
 
-export function getPromptImageGroupKey(card: PromptCardData): string {
+export function getPromptImageGroupKey(card: PromptGroupIdentity): string {
   const title = normalizeGroupText(card.title);
   const prompt = normalizeGroupText(card.prompt);
   const negativePrompt = normalizeGroupText(card.negativePrompt);

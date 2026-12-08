@@ -9,13 +9,16 @@ export type ExternalValidationResult = {
   library: LibraryFile;
   missingCount: number;
   changedCount: number;
+  removedCount: number;
 };
 
 export async function validateExternalLibrary(): Promise<ExternalValidationResult> {
   let changedCount = 0;
+  let removedCount = 0;
   const library = await updateLibraryFile(async (current) => {
     const refreshed = await refreshExternalMediaHealth(current);
-    changedCount = countHealthChanges(current, refreshed);
+    removedCount = current.items.length - refreshed.items.length;
+    changedCount = removedCount + countHealthChanges(current, refreshed);
     return refreshed === current ? null : refreshed;
   }, { skipNormalize: true });
 
@@ -23,6 +26,7 @@ export async function validateExternalLibrary(): Promise<ExternalValidationResul
     library,
     missingCount: countMissingItems(library),
     changedCount,
+    removedCount,
   };
 }
 
@@ -44,6 +48,7 @@ export async function remapExternalLibraryRoot(
       library,
       missingCount: countMissingItems(library),
       changedCount: 0,
+      removedCount: 0,
     };
   }
 
@@ -87,7 +92,7 @@ export async function purgeMissingExternalLibraryItems(
   if (missingItemIds.length === 0) {
     return {
       ...validation,
-      removedItemCount: 0,
+      removedItemCount: validation.removedCount,
     };
   }
 

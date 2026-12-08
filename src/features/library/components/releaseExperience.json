@@ -1,89 +1,73 @@
 {
   "schemaVersion": 1,
-  "version": "0.4.6",
+  "version": "0.5.0",
   "updatedGuideIds": [
-    "promptDetail",
-    "promptSites"
+    "about",
+    "account",
+    "categoryLexicon",
+    "tagLexicon"
   ],
   "highlights": [
     {
-      "id": "global-voice",
-      "icon": "microphone",
-      "title": "全局语音输入",
-      "description": "使用可自定义的全局快捷键，在灵感、待办或其他软件的输入框中录音，结束后将识别文本插入当前光标位置。",
+      "id": "product-introduction-site",
+      "icon": "image",
+      "title": "素言项目介绍网站",
+      "description": "在关于窗口查看并打开项目介绍网站；首次欢迎引导也提供入口，便于了解软件功能与主要用法。",
       "guideIds": [
-        "voiceInput",
-        "todoVoice"
+        "about"
       ],
       "requiredTargets": [
-        "prompt-voice-input",
-        "todo-voice-input"
+        "about-project"
       ]
     },
     {
-      "id": "speech-models",
+      "id": "full-package-downloads",
       "icon": "sliders",
-      "title": "本地语音模型与快捷键",
-      "description": "在系统设置的模块管理中安装、导入或切换语音模型，并配置全局快捷键；模型和设置保存在本机。",
+      "title": "四种完整包下载",
+      "description": "检查最新版本后，自选无依赖或完整依赖的安装版、便携版，下载后自行安装。",
       "guideIds": [
-        "voiceSettings"
+        "about"
       ],
       "requiredTargets": [
-        "asr-model-manager",
-        "asr-model-import",
-        "asr-shortcut-settings"
+        "about-update"
       ]
     },
     {
-      "id": "voice-feedback",
-      "icon": "waveform",
-      "title": "录音与文本转换反馈",
-      "description": "录音时查看音波和底部状态弹窗；结束后会显示“正在转换文本”，识别完成再写入输入框，失败时按提示重试。",
+      "id": "release-history",
+      "icon": "sliders",
+      "title": "历史更新日志",
+      "description": "最新日志置顶展开，旧版本倒序折叠，可向下滚动并按需展开查看。",
       "guideIds": [
-        "voiceInput",
-        "todoVoice"
+        "about"
       ],
       "requiredTargets": [
-        "prompt-voice-input",
-        "todo-voice-input"
+        "about-features"
       ]
     },
     {
-      "id": "media-viewer",
-      "icon": "image",
-      "title": "素材查看与工具栏",
-      "description": "在素材详情和查看器中复制、编辑或处理作品；查看面板状态会记住，返回目录后保持原来的网格浏览位置。",
+      "id": "identity-account-center",
+      "icon": "sliders",
+      "title": "统一账户安全与应用记录",
+      "description": "查看安全邮箱、密码状态与使用过的应用，进入统一账户中心并在返回后更新状态。",
       "guideIds": [
-        "mediaViewer"
+        "account"
       ],
       "requiredTargets": [
-        "prompt-detail-media",
-        "prompt-detail-media-actions"
+        "account-security",
+        "account-applications"
       ]
     },
     {
-      "id": "gallery-recommendations",
-      "icon": "image",
-      "title": "素言画廊资源推荐",
-      "description": "资源推荐入口现在直接打开素言画廊，集中浏览公开作品、模板和提示词。",
+      "id": "combined-category-tags",
+      "icon": "sliders",
+      "title": "分类与标签同时分析",
+      "description": "分类浏览和标签浏览新增“分类＋标签”按钮，一次识别图像即可同时补充分类与标签，原有单独分析按钮继续保留。",
       "guideIds": [
-        "promptSites"
+        "categoryLexicon",
+        "tagLexicon"
       ],
       "requiredTargets": [
-        "gallery-recommendations-view",
-        "gallery-recommendations-actions"
-      ]
-    },
-    {
-      "id": "gallery-submission",
-      "icon": "image",
-      "title": "效果图画廊投稿",
-      "description": "在详情页点击投稿，发送当前效果图及正在编辑的标题、提示词和负向提示词；需要账号登录、投稿资格和画廊端接口。",
-      "guideIds": [
-        "promptDetail"
-      ],
-      "requiredTargets": [
-        "gallery-submission"
+        "lexicon-combined-analysis"
       ]
     }
   ]

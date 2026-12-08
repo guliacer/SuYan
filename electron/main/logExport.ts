@@ -12,7 +12,7 @@ export type LogEntry = {
 
 export type LogExportRange = "today" | "7d" | "all";
 export type LogExportFormat = "txt" | "zip";
-export type LogExportPurpose = "save" | "feedback";
+export type LogExportPurpose = "save" | "feedback" | "github";
 
 export type LogExportOptions = {
   /** 最低日志级别，默认 ERROR（含 ERROR）。 */
@@ -21,7 +21,7 @@ export type LogExportOptions = {
   range?: LogExportRange;
   /** 导出格式，默认 txt（可读文本，工具通用）。 */
   format?: LogExportFormat;
-  /** 导出用途；反馈模式会自动生成 ZIP 并打开 GitHub Issue。 */
+  /** 导出用途；网页反馈和 GitHub 反馈都会自动生成 ZIP，GitHub 用途还会打开 Issue。 */
   purpose?: LogExportPurpose;
 };
 
@@ -79,7 +79,7 @@ export function buildTextLogExport(
   meta: { minLevel: LogLevel; range: LogExportRange; format: LogExportFormat },
 ): string {
   const header = [
-    "素言应用日志导出",
+    "素言信息反馈日志",
     `导出时间: ${new Date().toISOString()}`,
     `最低级别: ${meta.minLevel}`,
     `时间范围: ${meta.range}`,

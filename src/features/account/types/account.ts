@@ -145,6 +145,8 @@ export interface AccountSession {
 
 /** 渲染层可见的最小登录态。 */
 export interface AccountPublicStatus {
+  /** Monotonic main-process identity generation; token rotation does not change it. */
+  identityVersion?: number;
   status: AccountStatus;
   user: AccountUser | null;
   provider: AccountProviderId | null;
@@ -156,6 +158,54 @@ export interface AccountPublicStatus {
   pendingOAuthConfirmation?: AccountOAuthConfirmation | null;
   /** 仅用于回调失败时的瞬时 UI 提示，不包含凭据。 */
   error?: { code: string; message: string };
+}
+
+/** Stable OIDC ownership; email and profile fields are never identifiers. */
+export interface AccountSubject {
+  issuer: string;
+  subject: string;
+}
+
+export type AccountOperationError = { code: string; message: string };
+
+/** Native Bearer security response, retained only in the main process. */
+export interface IdentityAccountSecurity {
+  userId: string;
+  email: string | null;
+  emailVerified: boolean;
+  passwordSet: boolean;
+  displayName: string | null;
+  manageUrl: string;
+  csrfToken: null;
+  recentLogin: false;
+  loginMethods: string[];
+  availableProviders: string[];
+}
+
+export type AccountSecurityStatus = Omit<IdentityAccountSecurity,
+  "userId" | "manageUrl" | "csrfToken" | "recentLogin">;
+
+export interface AccountApplicationUsage {
+  clientId: string;
+  name: string;
+  firstUsedAt: string;
+  lastUsedAt: string;
+  authorizationActive: boolean;
+  available: boolean;
+}
+
+/** Minimal, session-scoped IPC view; management URLs and credentials stay in main. */
+export interface AccountCenterSnapshot {
+  identity: AccountSubject;
+  userUid: string;
+  identityVersion: number;
+  checkedAt: string;
+  security: AccountSecurityStatus | null;
+  applications: AccountApplicationUsage[] | null;
+  securityError: AccountOperationError | null;
+  applicationsError: AccountOperationError | null;
+  /** Profile/ avatar refresh is independent of the two account-center panels. */
+  profileError?: AccountOperationError | null;
 }
 
 /** 导出系统统一消费的作者信息（方案 §十六）。 */
@@ -231,6 +281,9 @@ export const ACCOUNT_ERROR_CODES = {
   EMAIL_DELIVERY_FAILED: "ACCOUNT_EMAIL_DELIVERY_FAILED",
   INPUT_INVALID: "ACCOUNT_INPUT_INVALID",
   TOKEN_INVALID: "ACCOUNT_TOKEN_INVALID",
+  REAUTHENTICATION_REQUIRED: "ACCOUNT_REAUTHENTICATION_REQUIRED",
+  SCOPE_INSUFFICIENT: "ACCOUNT_SCOPE_INSUFFICIENT",
+  MANAGEMENT_URL_INVALID: "ACCOUNT_MANAGEMENT_URL_INVALID",
   LINK_NOT_SUPPORTED: "ACCOUNT_LINK_NOT_SUPPORTED",
   LINK_LAST_NOT_ALLOWED: "ACCOUNT_LINK_LAST_NOT_ALLOWED",
   LINK_SCOPE_INSUFFICIENT: "ACCOUNT_LINK_SCOPE_INSUFFICIENT",

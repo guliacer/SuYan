@@ -19,6 +19,76 @@ export type ConfiguredGenerationModel = {
 
 export const generationModelEntries: GenerationModelEntry[] = [
   {
+    label: "Qwen-Image 3.0",
+    kind: "image",
+    aliases: ["Qwen-Image-3.0", "Qwen Image 3.0", "通义千问图像 3.0"],
+  },
+  {
+    label: "Seedream 5.5",
+    kind: "image",
+    aliases: ["Seedream-5.5","Seedream55","即梦 Seedream 5.5"],
+  },
+  {
+    label: "FLUX 3 Image",
+    kind: "image",
+    aliases: ["FLUX 3 Image","flux-3-image","flux.3-image"],
+  },
+  {
+    label: "Qwen-Image 2.0",
+    kind: "image",
+    aliases: ["Qwen-Image-2.0","Qwen Image 2.0","通义千问图像 2.0"],
+  },
+  {
+    label: "Midjourney V8.1",
+    kind: "image",
+    aliases: ["Midjourney 8.1","MJ V8.1","mjv81"],
+  },
+  {
+    label: "Ideogram 4.5",
+    kind: "image",
+    aliases: ["Ideogram-4.5","Ideogram45"],
+  },
+  {
+    label: "Kling Image 4.0",
+    kind: "image",
+    aliases: ["Kling IMAGE 4.0","Kling-Image-4.0","可灵图像 4.0"],
+  },
+  {
+    label: "Seedance 2.5",
+    kind: "video",
+    aliases: ["Seedance-2.5","Seedance25","即梦 Seedance 2.5"],
+  },
+  {
+    label: "Kling 4.0",
+    kind: "video",
+    aliases: ["Kling VIDEO 4.0","Kling Video 4.0","Kling-4.0","可灵 4.0"],
+  },
+  {
+    label: "Google Veo 3.1",
+    kind: "video",
+    aliases: ["Veo 3.1","veo-3.1","Google Veo3.1"],
+  },
+  {
+    label: "MiniMax H3",
+    kind: "video",
+    aliases: ["MiniMax-H3","MiniMax H3 Video","海螺 H3"],
+  },
+  {
+    label: "LTX-2.5",
+    kind: "video",
+    aliases: ["LTX 2.5","LTX Video 2.5","ltx-2-5"],
+  },
+  {
+    label: "Grok Imagine Video",
+    kind: "video",
+    aliases: ["grok-imagine-video","Grok-Imagine-Video","xAI Grok Imagine Video"],
+  },
+  {
+    label: "FLUX 3 Video",
+    kind: "video",
+    aliases: ["FLUX 3 Video","flux-3-video","flux.3-video"],
+  },
+  {
     label: "Agnes Video v2.0",
     kind: "video",
     aliases: ["Agnes Video v2.0", "agnes-video-v2.0", "Agnes Video 2.0"],
@@ -175,7 +245,7 @@ export const generationModelEntries: GenerationModelEntry[] = [
   },
   {
     label: "Kling 3.0",
-    kind: "image-video",
+    kind: "video",
     aliases: ["Kling 3.0", "Kling Video 3.0", "Kling VIDEO 3.0", "Kling AI 3.0", "kling3", "可灵 3.0"],
   },
   {
@@ -295,56 +365,31 @@ const genericGenerationLabels = new Set([
   "本地提示词",
 ]);
 
+// Curated material labels reviewed against official product pages on 2026-12-04.
+// Historical entries above remain recognizable without filling the default picker.
 const preferredGenerationModelOrder = [
   "GPT Image 2",
   "Nano Banana 2",
   "Nano Banana Pro",
-  "Qwen-Image",
-  "Z-Image",
-  "Krea 2",
-  "Anima",
-  "FLUX.2 Klein",
-  "FLUX.2 Pro",
-  "FLUX.2 Dev",
-  "FLUX.2 Schnell",
-  "Wan 2.2",
-  "Wan 2.7",
-  "LTX-2.3",
-  "LTX Video",
-  "Midjourney V7",
-  "Midjourney Niji V7",
-  "DALL・E 3",
-  "Grok Imagine",
-  "Google Imagen 3",
-  "Google Veo 3",
+  "Seedream 5.5",
+  "FLUX 3 Image",
+  "Qwen-Image 3.0",
+  "Midjourney V8.1",
+  "Kling Image 4.0",
   "Adobe Firefly 5",
-  "Ideogram 3.0",
-  "Leonardo AI",
-  "HunyuanImage 3.0",
-  "HunyuanVideo",
-  "文心一格",
-  "Kolors 2.0",
-  "Kling 3.0",
-  "Seedream 5.0",
-  "Seedance 2.0",
-  "GLM-Image",
-  "Janus-Pro",
-  "HiDream-I1",
+  "Ideogram 4.5",
+  "Z-Image",
   "Stable Diffusion 3.5",
   "SDXL 1.0",
-  "PixArt Σ",
-  "NVIDIA Sana",
-  "DreamShaper 8",
-  "MajicMIX Realistic V7",
-  "Counterfeit V5",
-  "MeinaMix",
-  "Pika Image",
-  "Pika 3.0",
-  "Sora",
+  "Seedance 2.5",
+  "Kling 4.0",
+  "Google Veo 3.1",
   "Runway Gen-4.5",
-  "Hailuo Video",
-  "LongCat-Video",
-  "Movie Gen",
+  "Wan 2.7",
+  "MiniMax H3",
+  "LTX-2.5",
+  "Grok Imagine Video",
+  "FLUX 3 Video",
 ];
 
 const preferredGenerationModelRanks = new Map(
@@ -357,8 +402,11 @@ const fallbackKindRanks: Record<GenerationModelKind, number> = {
   video: 3_000,
 };
 
-export function getGenerationModelOptions(preferences: GenerationModelPreferences = {}): string[] {
-  const orderedOptions = orderGenerationModelLabels(getDefaultGenerationModelOptions(), preferences.generationModelOrder ?? []);
+export function getGenerationModelOptions(
+  preferences: GenerationModelPreferences = {},
+  promptType?: "image" | "video",
+): string[] {
+  const orderedOptions = orderGenerationModelLabels(getDefaultGenerationModelOptions(promptType), preferences.generationModelOrder ?? []);
   const hiddenModelKeys = new Set((preferences.hiddenGenerationModels ?? []).map(normalizeModelNeedle));
 
   return orderedOptions.filter((option) => !hiddenModelKeys.has(normalizeModelNeedle(option)));
@@ -367,12 +415,15 @@ export function getGenerationModelOptions(preferences: GenerationModelPreference
 export function getConfiguredGenerationModelOptions(
   models: readonly ConfiguredGenerationModel[],
   preferences: GenerationModelPreferences = {},
+  promptType?: "image" | "video",
 ): string[] {
   const configured = uniqueGenerationModelLabels(
     models
       .filter((model) =>
         (model.capabilities ?? []).some(
-          (capability) => capability === "image-generation" || capability === "video-generation",
+          (capability) => promptType
+            ? capability === `${promptType}-generation`
+            : capability === "image-generation" || capability === "video-generation",
         ),
       )
       .map((model) => model.id),
@@ -381,6 +432,48 @@ export function getConfiguredGenerationModelOptions(
   const hiddenModelKeys = new Set((preferences.hiddenGenerationModels ?? []).map(normalizeModelNeedle));
 
   return orderedOptions.filter((option) => !hiddenModelKeys.has(normalizeModelNeedle(option)));
+}
+
+/** Material annotations are available independently of API credentials or configured providers. */
+export function getMaterialGenerationModelOptions(
+  models: readonly ConfiguredGenerationModel[],
+  preferences: GenerationModelPreferences,
+  promptType: "image" | "video",
+): string[] {
+  const canonicalLabel = (label: string): string => generationModelEntries.find((entry) =>
+    [entry.label, ...entry.aliases].some((alias) => isSameGenerationModelLabel(alias, label)),
+  )?.label ?? label;
+  const configured = getConfiguredGenerationModelOptions(models, {}, promptType)
+    .map(canonicalLabel)
+    .filter((label) => {
+      const entry = generationModelEntries.find((candidate) => candidate.label === label);
+      return !entry || entry.kind === promptType || entry.kind === "image-video";
+    });
+  const options = uniqueGenerationModelLabels([...getGenerationModelOptions({}, promptType), ...configured]);
+  const hiddenKeys = new Set((preferences.hiddenGenerationModels ?? []).map((label) =>
+    normalizeModelNeedle(canonicalLabel(label)),
+  ));
+  return orderGenerationModelLabels(options, (preferences.generationModelOrder ?? []).map(canonicalLabel))
+    .filter((label) => !hiddenKeys.has(normalizeModelNeedle(label)));
+}
+
+/** Explicit provider capabilities take precedence over the built-in catalog; custom names remain usable. */
+export function isGenerationModelCompatibleWithType(
+  label: string,
+  promptType: "image" | "video",
+  models: readonly ConfiguredGenerationModel[],
+): boolean {
+  const configured = models.filter((model) =>
+    [model.id, model.label].some((value) => value && isSameGenerationModelLabel(value, label)),
+  );
+  if (configured.length > 0) {
+    return configured.some((model) => model.capabilities?.includes(`${promptType}-generation`));
+  }
+
+  const entry = generationModelEntries.find((model) =>
+    [model.label, ...model.aliases].some((value) => isSameGenerationModelLabel(value, label)),
+  );
+  return !entry || entry.kind === "image-video" || entry.kind === promptType;
 }
 
 export function moveGenerationModelOption(
@@ -408,8 +501,10 @@ export function hideGenerationModelOption(currentHiddenModels: readonly string[]
   return uniqueGenerationModelLabels([...currentHiddenModels, label]);
 }
 
-function getDefaultGenerationModelOptions(): string[] {
+function getDefaultGenerationModelOptions(promptType?: "image" | "video"): string[] {
   return generationModelEntries
+    .filter((entry) => preferredGenerationModelRanks.has(normalizeModelNeedle(entry.label)) &&
+      (!promptType || entry.kind === promptType || entry.kind === "image-video"))
     .map((entry, index) => ({ entry, index }))
     .sort((first, second) => {
       const firstRank = getGenerationModelSortRank(first.entry);

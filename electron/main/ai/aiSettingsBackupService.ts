@@ -20,12 +20,13 @@ import {
 import { mergeBackupIntoCurrent, type MergeBackupMode } from "./aiSettingsMerge";
 import type { AiSettingsBackupPayload } from "./aiSettingsBackup";
 import { parseAccountBackup, serializeAccountBackup } from "./aiSettingsAccountBackup";
-import { getAccountBackupKey, getAuthorInfo } from "../account/accountService";
+import { getAccountBackupKey, getAuthorInfo, captureAccountIdentity } from "../account/accountService";
 
 type ImportCacheEntry = {
   payload: AiSettingsBackupPayload;
   expiresAt: number;
   ownerUid?: string;
+  accountIdentity?: ReturnType<typeof captureAccountIdentity>;
   keyId?: string;
 };
 
@@ -42,11 +43,15 @@ function generateToken(): string {
   return crypto.randomBytes(24).toString("hex");
 }
 
-async function atomicWriteJson(filePath: string, data: string): Promise<void> {
+async function atomicWriteJson(filePath: string, data: string, assertCurrent: () => void = () => undefined): Promise<void> {
   reportExportProgress("正在保存 AI 设置备份…");
   const tmpPath = `${filePath}.tmp.${crypto.randomBytes(8).toString("hex")}`;
-  await fs.writeFile(tmpPath, data, "utf8");
-  await fs.rename(tmpPath, filePath);
+  assertCurrent();
+  try {
+    await fs.writeFile(tmpPath, data, "utf8");
+    assertCurrent();
+    await fs.rename(tmpPath, filePath);
+  } finally { await fs.rm(tmpPath, { force: true }).catch(() => undefined); }
 }
 
 export async function exportSettingsBackup(options: {
@@ -56,6 +61,7 @@ export async function exportSettingsBackup(options: {
   if (!options || !["plain", "full", "account"].includes(options.type)) throw new AppError("AI_SETTINGS_BACKUP_INVALID", "请选择有效的导出方式。");
   const exportUid = getAuthorInfo()?.uid;
   if (options.type === "account" && !exportUid) throw new AppError("AI_BACKUP_LOGIN_REQUIRED", "请先登录再导出账户加密备份。");
+  const exportIdentity = options.type === "account" ? captureAccountIdentity() : null;
   const settings = await readPrivateAiProviderSettings();
 
   const backupLabels = { plain: "AI设置-普通", full: "AI设置-密码加密", account: "AI设置-账户加密" };
@@ -80,10 +86,10 @@ export async function exportSettingsBackup(options: {
   try {
     if (options.type === "account") {
       reportExportProgress("正在验证账户并加密设置…");
-      if (getAuthorInfo()?.uid !== exportUid) throw new AppError("AI_BACKUP_ACCOUNT_CHANGED", "账户已变化，请重新导出。");
+      exportIdentity!.assertCurrent();
       const envelope = await serializeAccountBackup(settings);
-      if (getAuthorInfo()?.uid !== exportUid) throw new AppError("AI_BACKUP_ACCOUNT_CHANGED", "账户已变化，请重新导出。");
-      await atomicWriteJson(filePath, JSON.stringify(envelope, null, 2));
+      exportIdentity!.assertCurrent();
+      await atomicWriteJson(filePath, JSON.stringify(envelope, null, 2), exportIdentity!.assertCurrent);
     } else if (options.type === "plain") {
       reportExportProgress("正在整理 AI 设置…");
       const payload = serializePlainBackup(settings);
@@ -125,6 +131,7 @@ export async function importSettingsPreview(options: {
   actionPreferencesCount: number;
   errors?: string[];
 }> {
+  const previewIdentity = getAuthorInfo() ? captureAccountIdentity() : null;
   const result = await dialog.showOpenDialog({
     title: "导入 AI 设置备份",
     properties: ["openFile"],
@@ -142,7 +149,13 @@ export async function importSettingsPreview(options: {
   const content = await fs.readFile(filePath, "utf8");
   let envelope: unknown;
   try { envelope = JSON.parse(content); } catch { throw new AppError("AI_SETTINGS_BACKUP_INVALID", "备份文件不是有效的 JSON。"); }
-  const accountBackup = (envelope as { formatVersion?: number } | null)?.formatVersion === 3 ? await parseAccountBackup(envelope) : null;
+  const isAccountBackup = (envelope as { formatVersion?: number } | null)?.formatVersion === 3;
+  if (isAccountBackup) {
+    if (!previewIdentity) throw new AppError("AI_BACKUP_LOGIN_REQUIRED", "请先登录导出此备份的账户。");
+    previewIdentity.assertCurrent();
+  }
+  const accountBackup = isAccountBackup ? await parseAccountBackup(envelope) : null;
+  if (accountBackup) previewIdentity!.assertCurrent();
   const parsed = accountBackup ? { ok: true as const, data: accountBackup.payload } : parseBackupFile(content, options.password);
 
   if (!parsed.ok) {
@@ -165,10 +178,11 @@ export async function importSettingsPreview(options: {
   const actionPreferencesCount = Object.keys(payload.actionPreferences).length;
 
   const token = generateToken();
+  if (accountBackup) previewIdentity!.assertCurrent();
   importTokenCache.set(token, {
     payload,
     expiresAt: Date.now() + IMPORT_TOKEN_TTL_MS,
-    ...(accountBackup ? { ownerUid: accountBackup.ownerUid, keyId: accountBackup.keyId } : {}),
+    ...(accountBackup ? { ownerUid: accountBackup.ownerUid, keyId: accountBackup.keyId, accountIdentity: previewIdentity! } : {}),
   });
 
   logger.info("ai", "ai-settings-import:preview", {
@@ -209,11 +223,13 @@ export async function importSettingsApply(
   }
 
   importTokenCache.delete(token);
+  cacheEntry.accountIdentity?.assertCurrent();
   if (cacheEntry.ownerUid) {
     const material = await getAccountBackupKey(cacheEntry.ownerUid, cacheEntry.keyId);
     material.key.fill(0);
   }
   const assertSameAccount = () => {
+    cacheEntry.accountIdentity?.assertCurrent();
     if (cacheEntry.ownerUid && getAuthorInfo()?.uid !== cacheEntry.ownerUid) throw new AppError("AI_BACKUP_ACCOUNT_CHANGED", "账户已变化，请重新验证备份。");
   };
 
@@ -248,5 +264,6 @@ export async function importSettingsApply(
     profileCount: merged.profiles.length,
   });
 
+  assertSameAccount();
   return publicResult;
 }

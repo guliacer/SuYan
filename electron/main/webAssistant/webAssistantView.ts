@@ -1,9 +1,13 @@
 import { WebContentsView, shell, session, type BrowserWindow, type Rectangle } from "electron";
 import { importImageBuffers } from "../library/imageFiles";
+import { Buffer } from "node:buffer";
+import { getCurrentGalleryAccessToken } from "../account/accountService";
+import { IpcChannelName } from "../../shared/ipcChannels";
 import type { ImportImageBuffersResult } from "../library/imageFiles";
 import type {
   WebAssistantBounds,
   WebAssistantPrepareInput,
+  WebAssistantNavigationState,
   WebAssistantTargetId,
   WebAssistantVisibilityScope,
 } from "../../../src/features/library/types/webAssistant";
@@ -46,6 +50,8 @@ const offscreenX = -32000;
 
 type PlatformState = {
   view: WebContentsView | null;
+  platform: WebAssistantTargetId;
+  customUrl: string | null;
   bounds: Rectangle;
   /** 创建该 view 的主窗；销毁时用 contentView.removeChildView 分离。 */
   ownerWindow: BrowserWindow | null;
@@ -55,12 +61,26 @@ type PlatformState = {
   offscreen: boolean;
   /** Only the Gallery keeps one suspended session; other sites are still disposed. */
   preserveSession: boolean;
+  /** Last ordinary Gallery page; authorization and callback URLs are never return targets. */
+  galleryReturnUrl: string;
 };
 
 /** 全局单例：以稳定分区 slug 为 key，同域站点（含自定义同域网址）共用 view 与登录态。 */
 const registry = new Map<string, PlatformState>();
 const ownersWithCloseHandler = new WeakSet<BrowserWindow>();
 const visibilityBlockers = new WeakMap<BrowserWindow, Set<WebAssistantVisibilityScope>>();
+
+function publishNavigationState(state: PlatformState): void {
+  const ownerWindow = state.ownerWindow;
+  const view = state.view;
+  if (!ownerWindow || ownerWindow.isDestroyed() || ownerWindow.webContents.isDestroyed()) return;
+  const navigationState: WebAssistantNavigationState = {
+    platform: state.platform,
+    customUrl: state.customUrl,
+    canGoBack: Boolean(view && !view.webContents.isDestroyed() && view.webContents.canGoBack()),
+  };
+  ownerWindow.webContents.send(IpcChannelName.WebAssistantNavigationChanged, navigationState);
+}
 
 function applyStateVisibility(state: PlatformState): void {
   const view = state.view;
@@ -117,6 +137,43 @@ function isAllowedPlatformUrl(_platform: WebAssistantTargetId, value: string): b
   }
 }
 
+function isGalleryPageUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.origin === new URL(WEB_ASSISTANT_GALLERY_URL).origin
+      && !url.username && !url.password
+      && !/^\/(?:api\/)?auth(?:\/|$)/i.test(url.pathname)
+      && !/^#\/auth(?:\/|[?#]|$)/i.test(url.hash);
+  } catch {
+    return false;
+  }
+}
+
+function restoreGalleryPage(
+  state: PlatformState,
+  platform: WebAssistantTargetId,
+  reason: "authorization-expired" | "refresh" | "reopen",
+): void {
+  const view = state.view;
+  if (!view || view.webContents.isDestroyed()) return;
+  const previousUrl = state.currentUrl;
+  const targetUrl = state.galleryReturnUrl;
+  state.currentUrl = targetUrl;
+  Promise.resolve(view.webContents.loadURL(targetUrl)).catch((error: unknown) => {
+    if (state.currentUrl === targetUrl) state.currentUrl = previousUrl;
+    logger.warn("web-assistant", "gallery-return-failed", {
+      platform,
+      url: sanitizeUrl(targetUrl),
+      message: error instanceof Error ? error.message : String(error),
+    });
+  });
+  logger.info("web-assistant", "gallery-authorization-returned", {
+    platform,
+    reason,
+    url: sanitizeUrl(targetUrl),
+  });
+}
+
 function sanitizeUrl(value: string): string {
   try {
     const url = new URL(value);
@@ -165,11 +222,14 @@ function ensureState(
 
   const state: PlatformState = {
     view,
+    platform,
+    customUrl: customUrl ?? null,
     bounds: { ...fallbackBounds },
     ownerWindow,
     currentUrl: "",
     offscreen: true,
     preserveSession: false,
+    galleryReturnUrl: WEB_ASSISTANT_GALLERY_URL,
   };
 
   ownerWindow.contentView.addChildView(view);
@@ -206,10 +266,29 @@ function ensureState(
   });
 
   const rememberNavigation = (_event: unknown, url: string, isMainFrame = true) => {
-    if (isMainFrame && isAllowedPlatformUrl(platform, url)) state.currentUrl = url;
+    if (!isMainFrame || !isAllowedPlatformUrl(platform, url)) return;
+    state.currentUrl = url;
+    if (state.preserveSession && isGalleryPageUrl(url)) state.galleryReturnUrl = url;
   };
-  view.webContents.on("did-navigate", (_event, url) => rememberNavigation(_event, url));
-  view.webContents.on("did-navigate-in-page", rememberNavigation);
+  view.webContents.on("did-navigate", (_event, url, httpResponseCode) => {
+    rememberNavigation(_event, url);
+    publishNavigationState(state);
+    // A consumed Identity interaction is terminal. Return to Gallery without
+    // resubmitting its form or replaying an authorization code.
+    if (state.preserveSession && httpResponseCode === 410
+      && isAllowedPlatformUrl(platform, url) && !isGalleryPageUrl(url)
+      && /^\/interaction\/[A-Za-z0-9_-]+(?:\/|$)/.test(new URL(url).pathname)) {
+      restoreGalleryPage(state, platform, "authorization-expired");
+    }
+  });
+  view.webContents.on("did-navigate-in-page", (_event, url, isMainFrame) => {
+    rememberNavigation(_event, url, isMainFrame);
+    publishNavigationState(state);
+  });
+  view.webContents.on("did-stop-loading", () => publishNavigationState(state));
+  view.webContents.on("did-fail-load", (_event, _errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+    if (isMainFrame) publishNavigationState(state);
+  });
 
   view.webContents.on("render-process-gone", (_event, details) => {
     logger.warn("web-assistant", "render-process-gone", {
@@ -240,10 +319,12 @@ function restoreViewBounds(view: WebContentsView, state: PlatformState): void {
 export function prepareWebAssistant(
   ownerWindow: BrowserWindow,
   input: WebAssistantPrepareInput,
-): { platform: WebAssistantTargetId } {
+): { platform: WebAssistantTargetId; canGoBack: boolean } {
   const platform = input.platform;
   const targetUrl = resolveTargetUrl(platform, input.customUrl);
   const state = ensureState(ownerWindow, platform, targetUrl, input.customUrl);
+  state.platform = platform;
+  state.customUrl = input.customUrl ?? null;
   state.preserveSession ||= input.preserveSession === true && targetUrl === WEB_ASSISTANT_GALLERY_URL;
 
   const view = state.view;
@@ -255,9 +336,12 @@ export function prepareWebAssistant(
     throw new AppError("WEB_ASSISTANT_VIEW_DESTROYED", "网页助手视图已销毁，请重新打开。");
   }
 
-  // 显式刷新优先于「同地址不重复加载」：OAuth 场景登录后回到原 URL，若走 loadURL
-  // 会整页重载丢登录态，reload() 保留会话 cookie。
-  if (input.reload) {
+  // Keep ordinary Gallery pages (and their scroll position), but never reopen or
+  // reload a one-shot authorization/callback URL. loadURL uses the same partition
+  // and preserves its cookies, so returning to Gallery also re-reads its session.
+  if (state.preserveSession && state.currentUrl && !isGalleryPageUrl(state.currentUrl)) {
+    restoreGalleryPage(state, platform, input.reload ? "refresh" : "reopen");
+  } else if (input.reload) {
     if (!state.preserveSession || !state.currentUrl) state.currentUrl = targetUrl;
     Promise.resolve(view.webContents.reload()).catch((error: unknown) => {
       logger.warn("web-assistant", "reload-failed", {
@@ -282,7 +366,7 @@ export function prepareWebAssistant(
     url: sanitizeUrl(targetUrl),
   });
 
-  return { platform };
+  return { platform, canGoBack: view.webContents.canGoBack() };
 }
 
 export function setWebAssistantBounds(
@@ -341,6 +425,86 @@ export function showWebAssistant(
   }
   restoreViewBounds(state.view, state);
   return { visible: true };
+}
+
+export async function quickLoginGallery(ownerWindow: BrowserWindow): Promise<{ loggedIn: true }> {
+  const state = registry.get(registryKeyFor(WEB_ASSISTANT_CUSTOM_ID, WEB_ASSISTANT_GALLERY_URL));
+  const view = state?.view;
+  if (!state || state.ownerWindow !== ownerWindow || !state.preserveSession || !view || view.webContents.isDestroyed()) {
+    throw new AppError("GALLERY_VIEW_UNAVAILABLE", "画廊尚未就绪，请稍后重试。");
+  }
+
+  const credential = await getCurrentGalleryAccessToken();
+  if (!credential.isCurrent()) {
+    throw new AppError("GALLERY_AUTH_REQUIRED", "当前素言账号已变化，请重新登录后重试。");
+  }
+
+  const galleryOrigin = new URL(WEB_ASSISTANT_GALLERY_URL).origin;
+  const savedPage = new URL(state.galleryReturnUrl, galleryOrigin);
+  const returnPageUrl = savedPage.origin === galleryOrigin ? savedPage.href : WEB_ASSISTANT_GALLERY_URL;
+  const requestBody = Buffer.from("{}", "utf8");
+  const loginUrl = new URL("/api/v1/desktop/auth/session", galleryOrigin).href;
+  state.currentUrl = loginUrl;
+
+  try {
+    await view.webContents.loadURL(loginUrl, {
+      postData: [{ type: "rawData", bytes: requestBody }],
+      extraHeaders: [
+        `Authorization: Bearer ${credential.accessToken}`,
+        "Content-Type: application/json",
+        "Accept: application/json",
+        "Cache-Control: no-store",
+      ].join("\r\n") + "\r\n",
+    });
+
+    const responseText = await view.webContents.executeJavaScript("document.body.innerText", true);
+    let responsePayload: unknown;
+    try {
+      responsePayload = JSON.parse(String(responseText));
+    } catch {
+      throw new AppError("GALLERY_QUICK_LOGIN_FAILED", "画廊快捷登录响应无效。");
+    }
+    const response = responsePayload && typeof responsePayload === "object"
+      ? responsePayload as { ok?: unknown; data?: { loggedIn?: unknown } }
+      : null;
+    if (response?.ok !== true || response.data?.loggedIn !== true) {
+      throw new AppError("GALLERY_QUICK_LOGIN_FAILED", "画廊快捷登录未完成，请检查账号状态后重试。");
+    }
+
+    state.currentUrl = returnPageUrl;
+    await view.webContents.loadURL(returnPageUrl);
+  } catch {
+    state.currentUrl = returnPageUrl;
+    void view.webContents.loadURL(returnPageUrl).catch(() => undefined);
+    logger.warn("web-assistant", "gallery-quick-login-failed", { code: "GALLERY_QUICK_LOGIN_FAILED" });
+    throw new AppError("GALLERY_QUICK_LOGIN_FAILED", "画廊快捷登录失败，请重试。");
+  }
+
+  const finalUrl = view.webContents.getURL();
+  if (!isGalleryPageUrl(finalUrl)) {
+    logger.warn("web-assistant", "gallery-quick-login-failed", { code: "GALLERY_QUICK_LOGIN_FAILED" });
+    throw new AppError("GALLERY_QUICK_LOGIN_FAILED", "画廊快捷登录未完成，请检查登录状态后重试。");
+  }
+  state.currentUrl = finalUrl;
+  state.galleryReturnUrl = finalUrl;
+  publishNavigationState(state);
+  return { loggedIn: true };
+}
+
+export function goBackWebAssistant(
+  ownerWindow: BrowserWindow,
+  platform: WebAssistantTargetId | undefined,
+  customUrl?: string | null,
+): { navigated: boolean; canGoBack: boolean } {
+  if (!platform) return { navigated: false, canGoBack: false };
+  const state = registry.get(registryKeyFor(platform, customUrl));
+  const view = state?.view;
+  if (!state || state.ownerWindow !== ownerWindow || !view || view.webContents.isDestroyed()) {
+    return { navigated: false, canGoBack: false };
+  }
+  if (!view.webContents.canGoBack()) return { navigated: false, canGoBack: false };
+  view.webContents.goBack();
+  return { navigated: true, canGoBack: false };
 }
 
 export function setWebAssistantVisibility(

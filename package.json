@@ -1,6 +1,6 @@
 {
   "name": "suyan",
-  "version": "0.4.6",
+  "version": "0.5.0",
   "private": false,
   "author": {
     "name": "guliacer",
@@ -23,6 +23,10 @@
     "package:win": "node scripts/clean-dist.cjs && node node_modules/vite/bin/vite.js build && node scripts/clean-dist.cjs dist-electron && node node_modules/typescript/bin/tsc -p tsconfig.electron.json && node scripts/build-rust-core.cjs && node package-win.cjs",
     "package:win:release": "node scripts/package-win-release.cjs",
     "package:win:editions": "node scripts/package-win-editions.cjs",
+    "updates:generate": "node scripts/generate-update-release.cjs",
+    "updates:publish-r2": "node scripts/publish-updates-r2.cjs",
+    "updates:prune-r2": "node scripts/publish-updates-r2.cjs --prune",
+    "check:r2-retention": "node scripts/publish-updates-r2.cjs --check-retention",
     "components:sign-nsfw": "node scripts/components/sign-nsfw-release.cjs sign",
     "components:sign-asr": "node scripts/components/sign-asr-release.cjs sign",
     "protect:electron": "node scripts/obfuscate-electron.cjs dist-electron",

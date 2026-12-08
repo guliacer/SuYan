@@ -181,7 +181,11 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
   const prompt = textByName.get("prompt") ?? "";
   const negativePrompt = textByName.get("negativeprompt") ?? "";
   const title = textByName.get("title") ?? "";
-  const generationMethod = textByName.get("generationmethod") ?? "comfyui";
+  const preferRequestMetadata = textByName.get("preferrequestmetadata")?.trim().toLowerCase() === "true";
+  const promptResolved = textByName.get("promptresolved")?.trim().toLowerCase() === "true";
+  const requestPromptResolved = preferRequestMetadata && promptResolved && textByName.has("prompt");
+  // 显式优先时，未提供的模型保持空值，避免默认 comfyui 覆盖 PNG 中已识别的模型。
+  const generationMethod = textByName.get("generationmethod") ?? (preferRequestMetadata ? "" : "comfyui");
 
   if (images.length === 0) {
     writeJson(response, 400, { ok: false, error: { code: "NO_IMAGES", message: "未收到任何图片。" } });
@@ -193,7 +197,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     hasPrompt: Boolean(prompt.trim()),
   });
 
-  // 外置文本字段作为整批 fallback：PNG 内嵌元数据未覆盖的字段会被它补全。
+  // 默认仅补全 PNG 内嵌字段；显式优先时由导入层逐字段采用非空请求值。
   const fallbackDraft: PromptImportDraft = {
     ...createEmptyPromptImportDraft(),
     title,
@@ -202,7 +206,7 @@ async function handleRequest(request: http.IncomingMessage, response: http.Serve
     generationMethod: generationMethod || null,
   };
 
-  const result = await importImageBuffers(images, { fallbackDraft });
+  const result = await importImageBuffers(images, { fallbackDraft, preferRequestMetadata, requestPromptResolved });
 
   // 落库后广播，让素材库界面立刻刷新（与外部目录 watch 同步一致）。
   const roots = await readLibraryRoots();

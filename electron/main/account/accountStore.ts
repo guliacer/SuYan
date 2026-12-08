@@ -61,17 +61,22 @@ export async function readAccountFile(): Promise<AccountFile | null> {
   return null;
 }
 
-export async function writeAccountFile(file: AccountFile): Promise<void> {
+export async function writeAccountFile(file: AccountFile, assertCurrent: () => void = () => undefined): Promise<void> {
+  assertCurrent();
   await fs.mkdir(getLibraryDataDir(), { recursive: true });
 
   const accountPath = getAccountPath();
   const tempPath = `${accountPath}.tmp`;
 
+  let guardFailed = false;
   try {
     await fs.writeFile(tempPath, JSON.stringify(file, null, 2), "utf8");
+    // Recheck after asynchronous I/O, immediately before the atomic commit.
+    try { assertCurrent(); } catch (error) { guardFailed = true; throw error; }
     await fs.rename(tempPath, accountPath);
   } catch (error) {
     await fs.rm(tempPath, { force: true }).catch(() => undefined);
+    if (guardFailed) throw error;
     throw new AccountError(ACCOUNT_ERROR_CODES.STORAGE_ERROR, "账号数据保存失败，请检查数据目录是否可写。");
   }
 }

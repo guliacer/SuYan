@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import {
   ChevronDown,
   Clipboard,
@@ -24,7 +24,7 @@ import { useAccountStore } from "../../account/store/useAccountStore";
 import { useLibraryStore } from "../store/useLibraryStore";
 import { getPromptImageGroupKey } from "../utils/promptImageGroups";
 import { isAudioMediaFile, isVideoMediaFile } from "../utils/mediaFileTypes";
-import { toPromptCardData, type PromptCardData } from "../utils/promptFilters";
+import { toPromptGroupIdentity, type PromptCardData } from "../utils/promptFilters";
 import { AuthorChip, AuthorEditForm, formatFileSize } from "./PromptDetailDialog";
 import { SyncWorksDialog } from "./SyncWorksDialog";
 
@@ -287,9 +287,14 @@ export function MediaActionBar({
     }
   }
 
-  const syncWorkItemIds = libraryItems
-    .filter((entry) => getPromptImageGroupKey(toPromptCardData(entry)) === getPromptImageGroupKey(item))
-    .map((entry) => entry.id);
+  const syncWorkItemIds = useMemo(() => {
+    // Opening the viewer must not derive every library card for a closed dialog.
+    if (!syncWorkOpen) return [];
+    const groupKey = getPromptImageGroupKey(item);
+    return libraryItems
+      .filter((entry) => getPromptImageGroupKey(toPromptGroupIdentity(entry)) === groupKey)
+      .map((entry) => entry.id);
+  }, [syncWorkOpen, libraryItems, item]);
 
   const compressSettingsPanel = compressSettingsOpen ? (
     <AnchoredPopover

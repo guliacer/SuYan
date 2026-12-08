@@ -161,14 +161,23 @@ export const canvasAspectRatioOptions: ReadonlyArray<{
   orientation: "square" | "landscape" | "portrait";
 }> = [
   { value: "1:1", label: "1:1", orientation: "square" },
+  { value: "5:4", label: "5:4", orientation: "landscape" },
+  { value: "4:5", label: "4:5", orientation: "portrait" },
+  { value: "4:3", label: "4:3", orientation: "landscape" },
+  { value: "3:4", label: "3:4", orientation: "portrait" },
   { value: "3:2", label: "3:2", orientation: "landscape" },
   { value: "2:3", label: "2:3", orientation: "portrait" },
   { value: "16:9", label: "16:9", orientation: "landscape" },
   { value: "9:16", label: "9:16", orientation: "portrait" },
-  { value: "4:3", label: "4:3", orientation: "landscape" },
-  { value: "3:4", label: "3:4", orientation: "portrait" },
   { value: "21:9", label: "21:9", orientation: "landscape" },
 ];
+
+/** 每列按横版/竖版成对排列；21:9 没有对应的常用竖版，单独展示。 */
+export const canvasAspectRatioGridRows: ReadonlyArray<ReadonlyArray<CanvasAspectRatio | "auto">> = [
+  ["1:1", "5:4", "4:3", "3:2", "16:9"],
+  ["auto", "4:5", "3:4", "2:3", "9:16"],
+];
+
 
 /** Agnes Image 2.x 的原生输出尺寸表。尺寸档位必须与比例一起使用，
  * 否则服务会把非原生宽高标准化，甚至在高分辨率请求中长时间不返回。 */
@@ -179,6 +188,8 @@ const agnesOutputDimensions: Readonly<Record<CanvasAspectRatio, Readonly<Record<
     "3k": [3072, 3072],
     "4k": [4096, 4096],
   },
+  "5:4": { "1k": [1280, 1024], "2k": [2560, 2048], "3k": [3840, 3072], "4k": [5120, 4096] },
+  "4:5": { "1k": [1024, 1280], "2k": [2048, 2560], "3k": [3072, 3840], "4k": [4096, 5120] },
   "3:4": {
     "1k": [864, 1152],
     "2k": [1728, 2304],

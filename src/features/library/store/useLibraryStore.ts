@@ -144,6 +144,7 @@ import {
 import { applyTagConfigurationToItems, type TagConfigurationDraft } from "../utils/tagSettings";
 import { getUiErrorMessage } from "../utils/uiMessages";
 import { buildAiErrorPresentation, type AiErrorPresentation } from "../utils/aiErrorPresentation";
+import { isLocalAiProvider, LOCAL_AI_THINKING_NOTICE } from "../utils/localAi";
 import { reconcileItemsByIdentity } from "../utils/libraryItemIdentity";
 import {
   applyThemeModeToRoot,
@@ -2129,6 +2130,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       applyAiActionPreference(aiSettings, payload.target, withoutNegativePromptForAnalysis(payload)),
       taxonomy,
     );
+    const isLocalModel = isLocalAiProvider(resolvePublicAiProviderProfile(aiSettings, resolvedPayload.apiProfileId));
     const runInBackground = payload.runInBackground === true;
     const logAiAnalysisDone = (
       ok: boolean,
@@ -2139,11 +2141,14 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         ok,
         runInBackground,
         target: resolvedPayload.target,
+        includeTags: resolvedPayload.includeTags === true,
         ...details,
       });
     };
     const publishAiError = (code: string, message: string) => {
-      const presentation = buildAiErrorPresentation(code, message, resolvedPayload.target);
+      const presentation = buildAiErrorPresentation(
+        code, message, resolvedPayload.target, isLocalModel,
+      );
 
       // 后台批量分析不能打开全局模态框，否则用户切到待办事项等前台工作区后
       // 仍会被 AI 错误层拦截。后台只保留熔断信号，由批处理自己的进度状态展示结果。
@@ -2269,7 +2274,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
 
       return { analysis: base, source: "local" };
     };
-    const emptyImageAnalysis = (): PromptAnalysisRunResult => ({
+    const emptyImageAnalysis = (error?: PromptAnalysisRunResult["error"]): PromptAnalysisRunResult => ({
       analysis: {
         chips: [],
         sections: [],
@@ -2282,6 +2287,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         taxonomyPrimaryCategoryId: null,
       },
       source: "local",
+      failed: true,
+      ...(error ? { error } : {}),
     });
 
     // 空输入绝不能送进模型：提示词为空时模型拿不到任何素材信息，却仍会按提示里的
@@ -2302,7 +2309,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     if (runInBackground && get().aiAnalysisCircuitOpen) {
       const result = resolvedPayload.target === "image-category" || resolvedPayload.target === "image-tags"
         ? emptyImageAnalysis()
-        : await localAnalysis();
+        : resolvedPayload.includeTags ? emptyImageAnalysis() : await localAnalysis();
       logAiAnalysisDone(false, { reason: "ai-circuit-open", source: result.source });
       return result;
     }
@@ -2316,7 +2323,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     );
 
     if (!remoteAiReadiness.ready) {
-      if (resolvedPayload.target === "prompt-category" || resolvedPayload.target === "prompt-tags") {
+      if (!resolvedPayload.includeTags && (resolvedPayload.target === "prompt-category" || resolvedPayload.target === "prompt-tags")) {
         if (!runInBackground) {
           set({ statusMessage: infoStatus("远程 AI 未配置，已使用本地分析。") });
         }
@@ -2328,13 +2335,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       if (!runInBackground) {
         set({ statusMessage: remoteAiReadiness.statusMessage });
       }
-      const result = emptyImageAnalysis();
+      const result = emptyImageAnalysis({
+        code: "AI_NOT_CONFIGURED",
+        message: remoteAiReadiness.statusMessage.text,
+      });
       logAiAnalysisDone(false, { reason: "remote-not-ready", source: result.source });
       return result;
     }
 
     if (!runInBackground) {
-      set({ statusMessage: progressStatus(getAiAnalyzeProgressText(resolvedPayload.target)) });
+      set({ statusMessage: progressStatus(isLocalModel ? LOCAL_AI_THINKING_NOTICE : getAiAnalyzeProgressText(resolvedPayload.target)) });
     }
 
     const result = await window.suyanApi.analyzePromptWithAi(resolvedPayload);
@@ -2343,6 +2353,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       try {
         const analysis = buildPromptAnalysisFromRemote(resolvedPayload.prompt, result.data.analysis, resolvedPayload.target, {
           taxonomy: get().categoryTaxonomy ?? taxonomy,
+          includeTags: resolvedPayload.includeTags,
           knownCategories: resolvedPayload.knownCategories,
           knownTags: get().promptLexicons?.tags?.map((entry) => entry.label) ?? [],
           knownTagEntries: get().promptLexicons?.tags ?? [],
@@ -2367,6 +2378,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
           set({ statusMessage: noUsefulTags ? infoStatus("未识别到有检索价值的标签，未新增标签。") : successStatus(getAiAnalyzeSuccessText(resolvedPayload.target)) });
         }
 
+        set({ aiAnalysisCircuitOpen: false });
         const remoteResult: PromptAnalysisRunResult = {
           analysis,
           source: "remote",
@@ -2386,11 +2398,11 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
           set({ statusMessage: errorStatus(presentation.code, presentation.summary) });
         }
 
-        if (resolvedPayload.target !== "prompt-category" && resolvedPayload.target !== "prompt-tags") {
+        if (resolvedPayload.includeTags || (resolvedPayload.target !== "prompt-category" && resolvedPayload.target !== "prompt-tags")) {
           if (!runInBackground) {
             set({ statusMessage: failureStatus("远程 AI 结果不可用，未更新图片识别结果。") });
           }
-          const fallback = emptyImageAnalysis();
+          const fallback = emptyImageAnalysis({ code: presentation.code, message: presentation.summary });
           logAiAnalysisDone(false, { reason: "remote-parse-failed", source: fallback.source });
           return fallback;
         }
@@ -2410,8 +2422,8 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       set({ statusMessage: errorStatus(presentation.code, presentation.summary) });
     }
 
-    if (resolvedPayload.target !== "prompt-category" && resolvedPayload.target !== "prompt-tags") {
-      const fallback = emptyImageAnalysis();
+    if (resolvedPayload.includeTags || (resolvedPayload.target !== "prompt-category" && resolvedPayload.target !== "prompt-tags")) {
+      const fallback = emptyImageAnalysis({ code: presentation.code, message: presentation.summary });
       logAiAnalysisDone(false, { errorCode: result.error.code, source: fallback.source });
       return fallback;
     }
@@ -2448,15 +2460,22 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       return null;
     }
 
-    logRendererStartupEvent("ai-optimize:start");
-    set({ statusMessage: progressStatus("正在优化提示词...") });
+    const isLocalModel = isLocalAiProvider(resolvePublicAiProviderProfile(get().aiSettings, resolvedPayload.apiProfileId));
+    logRendererStartupEvent("ai-optimize:start", { localModel: isLocalModel });
+    set({ statusMessage: progressStatus(isLocalModel ? LOCAL_AI_THINKING_NOTICE : "正在优化提示词...") });
 
     const result = await window.suyanApi.optimizePromptWithAi({ ...resolvedPayload, prompt });
 
+    const errorPresentation = !result.ok && isLocalModel
+      ? buildAiErrorPresentation(result.error.code, result.error.message, "prompt-optimization", true)
+      : null;
     set({
       statusMessage: result.ok
         ? successStatus("已完成提示词优化。")
-        : errorStatus(result.error.code, result.error.message),
+        : errorPresentation
+          ? { ...failureStatus(errorPresentation.summary), autoDismissMs: null }
+          : errorStatus(result.error.code, result.error.message),
+      ...(errorPresentation ? { aiErrorDialog: errorPresentation } : {}),
     });
     logRendererStartupEvent("ai-optimize:done", {
       durationMs: Date.now() - startedAt,
@@ -2517,10 +2536,12 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       return null;
     }
 
+    const isLocalModel = isLocalAiProvider(resolvePublicAiProviderProfile(get().aiSettings, resolvedPayload.apiProfileId));
     logRendererStartupEvent("ai-translate:start", {
+      localModel: isLocalModel,
       targetLanguage: resolvedPayload.targetLanguage,
     });
-    set({ statusMessage: progressStatus("正在翻译提示词...") });
+    set({ statusMessage: progressStatus(isLocalModel ? LOCAL_AI_THINKING_NOTICE : "正在翻译提示词...") });
 
     const result = await window.suyanApi.translatePromptWithAi({
       ...resolvedPayload,
@@ -2528,10 +2549,16 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       prompt,
     });
 
+    const errorPresentation = !result.ok && isLocalModel
+      ? buildAiErrorPresentation(result.error.code, result.error.message, "prompt-translation", true)
+      : null;
     set({
       statusMessage: result.ok
         ? successStatus("已完成提示词翻译。")
-        : errorStatus(result.error.code, result.error.message),
+        : errorPresentation
+          ? { ...failureStatus(errorPresentation.summary), autoDismissMs: null }
+          : errorStatus(result.error.code, result.error.message),
+      ...(errorPresentation ? { aiErrorDialog: errorPresentation } : {}),
     });
     logRendererStartupEvent("ai-translate:done", {
       durationMs: Date.now() - startedAt,
@@ -2564,22 +2591,47 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       return null;
     }
 
-    logRendererStartupEvent("ai-reverse:start");
-    set({ statusMessage: progressStatus("正在反推图像…") });
-
-    const result = await window.suyanApi.reverseImagePromptWithAi(resolvedPayload);
-
-    set({
-      statusMessage: result.ok
-        ? successStatus("已完成图像反推。")
-        : errorStatus(result.error.code, result.error.message),
-    });
-    logRendererStartupEvent("ai-reverse:done", {
-      durationMs: Date.now() - startedAt,
-      ok: result.ok,
-    });
-
-    return result.ok ? result.data.prompt : null;
+    const isLocalModel = isLocalAiProvider(
+      resolvePublicAiProviderProfile(get().aiSettings, resolvedPayload.apiProfileId),
+    );
+    logRendererStartupEvent("ai-reverse:start", { localModel: isLocalModel });
+    const pendingStatus = progressStatus(isLocalModel ? LOCAL_AI_THINKING_NOTICE : "正在反推图像…");
+    set({ statusMessage: pendingStatus });
+    const slowTimer = isLocalModel ? window.setTimeout(() => {
+      if (get().statusMessage === pendingStatus) {
+        set({ statusMessage: progressStatus("本地图像反推仍在等待。请确认 KVMem / Strata 等本地引擎已关闭 Thinking / Reasoning；素言也已请求关闭思考。首次加载或排队会延长等待时间。") });
+      }
+    }, 30_000) : null;
+    const publishReverseFailure = (code: string, message: string) => {
+      const presentation = buildAiErrorPresentation(code, message, "image-reverse", isLocalModel);
+      set({
+        statusMessage: isLocalModel
+          ? { ...failureStatus(presentation.summary), autoDismissMs: null }
+          : errorStatus(code, message),
+        ...(isLocalModel ? { aiErrorDialog: presentation } : {}),
+      });
+    };
+    let ok = false;
+    try {
+      const result = await window.suyanApi.reverseImagePromptWithAi(resolvedPayload);
+      if (!result.ok) {
+        publishReverseFailure(result.error.code, result.error.message);
+        return null;
+      }
+      ok = true;
+      set({ statusMessage: successStatus("已完成图像反推。") });
+      return result.data.prompt;
+    } catch {
+      publishReverseFailure("AI_REMOTE_REQUEST_FAILED", "图像反推请求失败，请稍后重试。");
+      return null;
+    } finally {
+      if (slowTimer !== null) window.clearTimeout(slowTimer);
+      logRendererStartupEvent("ai-reverse:done", {
+        durationMs: Date.now() - startedAt,
+        localModel: isLocalModel,
+        ok,
+      });
+    }
   },
 
   saveProxySettings: async (settings) => {

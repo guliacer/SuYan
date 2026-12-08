@@ -3,8 +3,10 @@ import { CircleHelp, ExternalLink, FolderOpen, RefreshCw } from "lucide-react";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/Button";
 import type { AppUpdateCheckData, AppUpdatePreferences } from "@/types/suyanApi";
-import { appVersion, suyanGithubReleasesUrl } from "../../appVersion";
+import { appVersion, suyanGithubReleasesUrl, suyanProjectWebsiteUrl } from "../../appVersion";
 import { useLocale } from "@/components/LocaleProvider";
+import { buildBaiduShareUrl } from "../../utils/updateDownloadLinks";
+import { ReleaseNotesHistory } from "./ReleaseNotesHistory";
 
 type AboutDialogProps = {
   onClose: () => void;
@@ -13,22 +15,24 @@ type AboutDialogProps = {
 };
 
 export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable }: AboutDialogProps) {
-  const { t } = useLocale();
-  const [isReleaseNotesVisible, setIsReleaseNotesVisible] = useState(true);
+  const { isEnglish, t } = useLocale();
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [updateCheckResult, setUpdateCheckResult] = useState<AppUpdateCheckData | null>(null);
+  const [backupSources, setBackupSources] = useState<NonNullable<AppUpdateCheckData["backupSources"]> | null>(null);
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
   const [updatePreferences, setUpdatePreferences] = useState<AppUpdatePreferences | null>(null);
   const [isRestoringVersionReminder, setIsRestoringVersionReminder] = useState(false);
   const displayedVersion = updateCheckResult?.currentVersion ?? appVersion;
+  const latestRelease = updateCheckResult?.status === "update_available" && updateCheckResult.latestVersion
+    ? { version: updateCheckResult.latestVersion, notes: updateCheckResult.releaseNotes ?? "" } : null;
   const updateStatusClassName =
     updateCheckResult?.status === "update_available"
       ? "text-primary"
       : updateCheckResult?.status === "network_error"
         ? "text-danger"
         : "text-muted";
-  const updatePageLabel = updateCheckResult?.status === "update_available" ? t("前往下载") : t("打开发布页");
+  const baiduShareUrl = buildBaiduShareUrl(backupSources?.baidu.url ?? "", backupSources?.baidu.extractionCode);
   const isUpdateAvailable = updateCheckResult?.status === "update_available";
 
   useEffect(() => {
@@ -38,6 +42,14 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
         setUpdatePreferences(result.data);
       }
     });
+    void window.suyanApi.readAppUpdateBackupSources().then((result) => {
+      if (!canceled && result.ok) setBackupSources(result.data);
+    }).catch(() => undefined);
+    void window.suyanApi.checkForUpdates().then((result) => {
+      if (canceled || !result.ok) return;
+      setUpdateCheckResult(result.data);
+      if (result.data.backupSources) setBackupSources(result.data.backupSources);
+    }).catch(() => undefined);
 
     return () => {
       canceled = true;
@@ -50,22 +62,21 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
     }
 
     setIsCheckingUpdates(true);
-    setUpdateStatus(t("正在连接 GitHub Releases..."));
+    setUpdateStatus(t("正在检查更新..."));
 
     try {
       const result = await window.suyanApi.checkForUpdates();
       if (result.ok) {
         setUpdateCheckResult(result.data);
-        setUpdateStatus(result.data.message);
+        if (result.data.backupSources) setBackupSources(result.data.backupSources);
+        setUpdateStatus(result.data.status === "up_to_date" ? t("当前已是最新版本。") : result.data.message);
         if (result.data.status === "update_available") {
           onUpdateAvailable?.(result.data);
         }
       } else {
-        setUpdateCheckResult(null);
         setUpdateStatus(result.error.message);
       }
     } catch {
-      setUpdateCheckResult(null);
       setUpdateStatus(t("检查更新失败，请稍后重试。"));
     } finally {
       setIsCheckingUpdates(false);
@@ -105,6 +116,16 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
     }
   };
 
+  const handleOpenProjectIntroduction = async () => {
+    const result = await window.suyanApi.openExternalUrl(suyanProjectWebsiteUrl);
+    if (!result.ok) setUpdateStatus(result.error.message);
+  };
+
+  const handleOpenBackupSource = async (url: string) => {
+    const result = await window.suyanApi.openExternalUrl(url);
+    if (!result.ok) setUpdateStatus(result.error.message);
+  };
+
   const handleOpenDataDirectory = async () => {
     setBackupStatus(null);
 
@@ -134,7 +155,7 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
         <DialogCloseButton onClick={onClose} />
       </header>
 
-      <div className="grid gap-4 overflow-y-auto px-5 py-4">
+      <div className="grid min-h-0 gap-4 overflow-y-auto px-5 py-4">
         <section data-feature-guide="about-version" className="grid gap-2 rounded-xl border border-border bg-background p-4">
           <div className="grid gap-2 text-sm">
             <InfoRow label={t("软件名称")} value={t("素言")} />
@@ -143,29 +164,28 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
           </div>
         </section>
 
-        <section data-feature-guide="about-features" className="grid gap-3 rounded-xl border border-border bg-background p-4">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-sm font-semibold">{t("软件功能")}</h3>
-            <button
-              className="rounded-lg px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-primary-soft hover:text-foreground"
-              type="button"
-              onClick={() => setIsReleaseNotesVisible((current) => !current)}
-            >
-              {isReleaseNotesVisible ? t("收起") : t("查看")}
-            </button>
+        <section data-feature-guide="about-project" className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-background px-4 py-3">
+          <div className="grid min-w-0 gap-1">
+            <h3 className="text-sm font-semibold">{t("软件介绍网址")}</h3>
+            <p className="break-all text-xs text-muted">{suyanProjectWebsiteUrl}</p>
           </div>
-          {isReleaseNotesVisible ? (
-            <ul className="grid gap-2 text-sm leading-6 text-muted">
-              <li>{t("本地管理提示词、图片与视频效果图。")}</li>
-              <li>{t("支持文件、剪贴板、Word 文档与网页导入。")}</li>
-              <li>{t("分类、标签和 NSFW 分级整理。")}</li>
-              <li>{t("AI 分析、优化、翻译与图片反推提示词。")}</li>
-              <li>{t("批量压缩、重复扫描、启动图库和日志反馈。")}</li>
-            </ul>
-          ) : null}
+          <Button
+            className="shrink-0 px-2.5 py-1.5 text-xs"
+            icon={<ExternalLink size={13} />}
+            onClick={() => void handleOpenProjectIntroduction()}
+            size="sm"
+            title={t("打开项目介绍网站")}
+          >
+            {t("访问网站")}
+          </Button>
+        </section>
+
+        <section data-feature-guide="about-features" className="grid gap-3 rounded-xl border border-border bg-background p-4">
+          <h3 className="text-sm font-semibold">{t("更新日志")}</h3>
+          <ReleaseNotesHistory currentVersion={displayedVersion} latest={latestRelease} />
           {onReplayFeatureGuides ? (
             <Button
-              className="w-fit min-h-8 px-2.5 py-1.5 text-xs"
+              className="min-h-8 w-fit justify-self-center px-2.5 py-1.5 text-xs"
               icon={<CircleHelp size={14} />}
               onClick={onReplayFeatureGuides}
               variant="ghost"
@@ -176,29 +196,57 @@ export function AboutDialog({ onClose, onReplayFeatureGuides, onUpdateAvailable 
         </section>
 
         <section data-feature-guide="about-update" className="grid gap-3 rounded-xl border border-border bg-background p-4">
-          <h3 className="text-sm font-semibold">{t("检查更新")}</h3>
-          <div className="flex flex-wrap items-center justify-center gap-2">
+          <h3 className="text-sm font-semibold">{t("更新与下载")}</h3>
+          <div className="grid grid-cols-4 items-stretch gap-2">
             <Button
-              className="min-h-8 w-fit px-2.5 py-1.5 text-xs"
+              className="min-h-10 min-w-0 w-full gap-1! px-1.5! py-2 text-xs!"
+              title={t("检查更新")}
               disabled={isCheckingUpdates}
-              icon={<RefreshCw className={isCheckingUpdates ? "animate-spin" : ""} size={14} />}
-              onClick={() => {
-                void handleCheckUpdates();
-              }}
+              icon={<RefreshCw className={isCheckingUpdates ? "animate-spin" : ""} size={13} />}
+              maxWidth={false}
+              onClick={() => void handleCheckUpdates()}
+              size="sm"
             >
-              {isCheckingUpdates ? t("检查中...") : t("检查更新")}
+              {isCheckingUpdates ? t("检查中...") : t(isEnglish ? "检查" : "检查更新")}
             </Button>
             <Button
-              className="min-h-8 w-fit px-2.5 py-1.5 text-xs"
-              icon={<ExternalLink size={14} />}
-              onClick={() => {
-                void handleOpenUpdatePage();
-              }}
-              variant={updateCheckResult?.status === "update_available" ? "primary" : "secondary"}
+              className="min-h-10 min-w-0 w-full gap-1! px-1.5! py-2 text-xs!"
+              icon={<ExternalLink size={13} />}
+              maxWidth={false}
+              title={t("打开发布页")}
+              onClick={() => void handleOpenUpdatePage()}
+              size="sm"
+              variant={isUpdateAvailable ? "primary" : "secondary"}
             >
-              {updatePageLabel}
+              {t("发布页")}
+            </Button>
+            <Button
+              className="min-h-10 min-w-0 w-full gap-1! px-1.5! py-2 text-xs!"
+              title={t("百度网盘")}
+              disabled={!baiduShareUrl}
+              icon={<ExternalLink size={13} />}
+              maxWidth={false}
+              onClick={() => void handleOpenBackupSource(baiduShareUrl)}
+              size="sm"
+              variant="secondary"
+            >
+              {t(isEnglish ? "百度" : "百度网盘")}
+            </Button>
+            <Button
+              className="min-h-10 min-w-0 w-full gap-1! px-1.5! py-2 text-xs!"
+              title={t("夸克网盘")}
+              disabled={!backupSources?.quark.url}
+              icon={<ExternalLink size={13} />}
+              maxWidth={false}
+              onClick={() => void handleOpenBackupSource(backupSources?.quark.url ?? "")}
+              size="sm"
+              variant="secondary"
+            >
+              {t(isEnglish ? "夸克" : "夸克网盘")}
             </Button>
           </div>
+          {!backupSources ? <p className="text-center text-xs text-muted">{t("正在读取网盘地址...")}</p> : null}
+          {backupSources && !backupSources.baidu.url && !backupSources.quark.url ? <p className="text-center text-xs text-muted">{t("网盘地址暂不可用。")}</p> : null}
           {updateStatus ? (
             <p className={`text-center text-sm leading-6 ${updateStatusClassName}`}>{updateStatus}</p>
           ) : null}

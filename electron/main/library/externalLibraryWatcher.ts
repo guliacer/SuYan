@@ -8,11 +8,13 @@ import { logger } from "../appLogger";
 import { AppError } from "../ipc/errors";
 import { isSupportedExternalMediaPath } from "./externalLibraryScanner";
 import { syncExternalLibraryRoot } from "./externalLibrarySync";
+import { validateExternalLibrary } from "./externalLibraryManager";
 import { readLibraryRoots, updateLibraryRoot } from "./libraryRoots";
 
 const DEFAULT_WATCHER_DEBOUNCE_MS = 900;
 const DEFAULT_WATCHER_STABILITY_THRESHOLD_MS = 700;
 const DEFAULT_WATCHER_POLL_INTERVAL_MS = 100;
+const EXTERNAL_HEALTH_INTERVAL_MS = 30_000;
 
 /**
  * Positive integer from env, else the production default. Lets tests shrink the
@@ -28,6 +30,8 @@ function watcherTimingMs(envName: string, fallback: number): number {
 const watcherStates = new Map<string, RootWatcherState>();
 let syncQueue: Promise<void> = Promise.resolve();
 let watcherControlQueue: Promise<void> = Promise.resolve();
+let healthTimer: NodeJS.Timeout | null = null;
+let healthCheckPending = false;
 
 type RootWatcherState = {
   active: boolean;
@@ -43,6 +47,10 @@ export async function restoreExternalLibraryWatchers(): Promise<void> {
 
 async function restoreExternalLibraryWatchersInternal(): Promise<void> {
   const roots = await readLibraryRoots();
+  if (!healthTimer) {
+    healthTimer = setInterval(queueExternalHealthCheck, EXTERNAL_HEALTH_INTERVAL_MS);
+    healthTimer.unref();
+  }
 
   for (const root of roots) {
     if (root.watchEnabled && root.status !== "missing") {
@@ -143,7 +151,10 @@ async function stopExternalLibraryRootWatcherInternal(rootId: string): Promise<v
 
 export async function shutdownExternalLibraryWatchers(): Promise<void> {
   return enqueueWatcherControl(async () => {
+    if (healthTimer) clearInterval(healthTimer);
+    healthTimer = null;
     await Promise.all([...watcherStates.keys()].map((rootId) => stopExternalLibraryRootWatcherInternal(rootId)));
+    await syncQueue;
   });
 }
 
@@ -270,6 +281,7 @@ async function flushWatcherEvents(root: LibraryRoot, state: RootWatcherState): P
         importedCount: result.importedCount,
         missingCount: result.missingCount,
         renamedCount: result.renamedCount,
+        removedCount: result.removedCount,
       });
     })
     .catch((error) => {
@@ -280,6 +292,38 @@ async function flushWatcherEvents(root: LibraryRoot, state: RootWatcherState): P
     });
 
   await syncQueue;
+}
+
+/** Reconcile deletions even when automatic importing (the directory watch switch) is off. */
+function queueExternalHealthCheck(): void {
+  if (!healthTimer || healthCheckPending) return;
+  healthCheckPending = true;
+  syncQueue = syncQueue.then(async () => {
+    if (!healthTimer) return;
+    const result = await validateExternalLibrary();
+    if (result.changedCount === 0) return;
+    const roots = await readLibraryRoots();
+    const data: ExternalLibrarySyncData = {
+      library: result.library,
+      roots,
+      rootId: null,
+      importedCount: 0,
+      missingCount: result.missingCount,
+      renamedCount: 0,
+    };
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (!window.isDestroyed()) window.webContents.send(IpcChannelName.LibraryExternalChanged, data);
+    }
+    logger.info("library", "external-media:reconciled", {
+      changedCount: result.changedCount,
+      removedCount: result.removedCount,
+      missingCount: result.missingCount,
+    });
+  }).catch((error) => {
+    logger.warn("library", "external-media:reconcile-failed", {
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }).finally(() => { healthCheckPending = false; });
 }
 
 function waitForWatcherReady(watcher: FSWatcher): Promise<void> {

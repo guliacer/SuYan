@@ -1,9 +1,10 @@
-import { ArrowRight, AudioLines, Images, Mic, SlidersHorizontal, Sparkles, type LucideIcon } from "lucide-react";
+import { ArrowRight, AudioLines, ExternalLink, Images, Mic, SlidersHorizontal, Sparkles, type LucideIcon } from "lucide-react";
 import { getReleaseHighlights } from "../utils/releaseExperience";
 import { useState } from "react";
 import { useLocale } from "@/components/LocaleProvider";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/Button";
+import { suyanProjectWebsiteUrl } from "../appVersion";
 
 type ReleaseOnboardingDialogProps = {
   isUpgrade: boolean;
@@ -16,7 +17,18 @@ const highlightIcons: Record<"microphone" | "sliders" | "waveform" | "image", Lu
 export function ReleaseOnboardingDialog({ isUpgrade, version, onComplete }: ReleaseOnboardingDialogProps) {
   const { t } = useLocale();
   const [isSaving, setIsSaving] = useState(false);
+  const [projectIntroductionError, setProjectIntroductionError] = useState<string | null>(null);
   const highlights = getReleaseHighlights(version);
+
+  async function openProjectIntroduction() {
+    setProjectIntroductionError(null);
+    try {
+      const result = await window.suyanApi.openExternalUrl(suyanProjectWebsiteUrl);
+      if (!result.ok) setProjectIntroductionError(result.error.message);
+    } catch {
+      setProjectIntroductionError(t("无法打开项目介绍网站，请稍后重试。"));
+    }
+  }
 
   async function finish() {
     if (isSaving) {
@@ -57,6 +69,26 @@ export function ReleaseOnboardingDialog({ isUpgrade, version, onComplete }: Rele
       </header>
 
       <div className="min-h-0 overflow-y-auto px-5 py-5">
+        {!isUpgrade ? (
+          <section className="mb-4 grid justify-items-center gap-3 rounded-xl border border-primary/25 bg-primary-soft/35 p-4 text-center">
+            <div className="grid min-w-0 max-w-full gap-1">
+              <h3 className="text-sm font-semibold">{t("软件介绍网址")}</h3>
+              <p className="text-sm leading-6 text-muted">{t("访问项目介绍网站，了解素言的功能与主要用法。")}</p>
+              <p className="break-all text-xs text-muted">{suyanProjectWebsiteUrl}</p>
+            </div>
+            <Button
+              className="min-h-9 w-full px-3 py-1.5 text-xs"
+              icon={<ExternalLink size={14} />}
+              multiline
+              onClick={() => void openProjectIntroduction()}
+              variant="secondary"
+            >
+              {t("打开项目介绍网站")}
+            </Button>
+            {projectIntroductionError ? <p className="text-sm text-danger" role="alert">{projectIntroductionError}</p> : null}
+          </section>
+        ) : null}
+
         <div className="grid gap-3 min-[640px]:grid-cols-2">
           {highlights.map(({ id, icon, title, description }) => {
             const Icon = highlightIcons[icon];

@@ -149,10 +149,12 @@ export type PromptAnalysisRunResult = {
   analysis: PromptAnalysisResult;
   source: PromptAnalysisSource;
   failed?: boolean;
+  error?: { code: string; message: string };
 };
 
 type PromptAnalysisBuildTarget = AiAnalyzeTarget | "mixed";
 type PromptAnalysisBuildOptions = {
+  includeTags?: boolean;
   taxonomy?: CategoryTaxonomy | null;
   knownCategories?: readonly string[] | null;
   /** Existing user/system tag labels for auto-matching. */
@@ -166,6 +168,29 @@ export function buildPromptAnalysisFromRemote(
   target: PromptAnalysisBuildTarget = "mixed",
   options: PromptAnalysisBuildOptions = {},
 ): PromptAnalysisResult {
+  if (options.includeTags && (target === "image-category" || target === "prompt-category")) {
+    // Legacy category processing also accepts genres from tags. Keep that compatibility
+    // out of the joint path so concrete tags cannot become taxonomy categories.
+    const categoryAnalysis: PromptAnalysisResult = remoteAnalysis.categories.length > 0
+      ? buildPromptAnalysisFromRemote(
+          prompt, { ...remoteAnalysis, tags: [] }, target, { ...options, includeTags: false },
+        )
+      : {
+          chips: [], sections: [], suggestedTags: [], suggestedCategories: [],
+          primaryCategory: "未分类", template: "", taxonomySuggestions: [],
+          taxonomyBand: "none", taxonomyPrimaryCategoryId: null,
+        };
+    const tagAnalysis = buildPromptAnalysisFromRemote(
+      prompt, remoteAnalysis, target === "image-category" ? "image-tags" : "prompt-tags",
+      { ...options, includeTags: false },
+    );
+    return {
+      ...categoryAnalysis,
+      suggestedTags: tagAnalysis.suggestedTags,
+      tagEntries: tagAnalysis.tagEntries,
+    };
+  }
+
   // Category / tag / safety targets must not touch parameter sections at all.
   if (target === "image-category" || target === "prompt-category") {
     // Shared Genre pipeline for BOTH image vision and prompt text analysis.

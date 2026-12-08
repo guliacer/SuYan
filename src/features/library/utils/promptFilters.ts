@@ -70,6 +70,25 @@ export type PromptFilterOptions = {
   sourceKind?: string;
 };
 
+export type PromptGroupIdentity = Pick<PromptCardData,
+  "title" | "prompt" | "negativePrompt" | "category" | "tags" | "createdAt" | "accountOwnerUid"
+>;
+
+/** Group matching does not need model detection, author lookup, or search-text generation. */
+export function toPromptGroupIdentity(item: LibraryItem): PromptGroupIdentity {
+  const tags = item.tags.map((tag) => tag.trim()).filter(Boolean);
+  const category = resolvePromptCategory(item, tags);
+  return {
+    title: item.title,
+    prompt: item.prompt,
+    negativePrompt: item.negativePrompt,
+    category,
+    tags: sanitizePromptTags(tags, { category, maxCount: 24 }),
+    createdAt: Date.parse(item.createdAt) || 0,
+    accountOwnerUid: item.accountOwnerUid ?? null,
+  };
+}
+
 export function toPromptCardData(item: LibraryItem): PromptCardData {
   const extendedItem = item as LibraryItem & {
     author?: unknown;
@@ -84,7 +103,7 @@ export function toPromptCardData(item: LibraryItem): PromptCardData {
   };
   const sourceUrl = typeof item.sourceUrl === "string" && item.sourceUrl.trim() ? item.sourceUrl.trim() : null;
   const tags = item.tags.map((tag) => tag.trim()).filter(Boolean);
-  const category = resolvePromptCategory(extendedItem, tags);
+  const { category, createdAt, tags: displayTags } = toPromptGroupIdentity(item);
   const categoryId =
     typeof item.categoryId === "string" && item.categoryId.trim() ? item.categoryId.trim() : null;
   const genreIds = Array.from(
@@ -102,7 +121,6 @@ export function toPromptCardData(item: LibraryItem): PromptCardData {
       ? item.categoryConfidence
       : null;
   const categorySource = item.categorySource ?? null;
-  const createdAt = Date.parse(item.createdAt) || 0;
   const updatedAt = Date.parse(item.updatedAt) || createdAt;
   const hot = typeof extendedItem.hot === "number" ? extendedItem.hot : estimateHotScore(item);
   const derivedAuthor = deriveAuthorFromSourceUrl(sourceUrl);
@@ -127,11 +145,6 @@ export function toPromptCardData(item: LibraryItem): PromptCardData {
   const authorUrl = typeof item.authorUrl === "string" && item.authorUrl.trim() ? item.authorUrl.trim() : (derivedAuthor?.url ?? null);
   const authorAvatarUrl =
     typeof item.authorAvatarUrl === "string" && item.authorAvatarUrl.trim() ? item.authorAvatarUrl.trim() : null;
-  // Tags stay orthogonal to formal categories (strip taxonomy names / generics).
-  const displayTags = sanitizePromptTags(tags, {
-    category,
-    maxCount: 24,
-  });
   const promptType = normalizePromptType(extendedItem.promptType, {
     category,
     generationMethod,

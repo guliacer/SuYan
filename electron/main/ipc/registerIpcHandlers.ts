@@ -59,9 +59,11 @@ import { findInstalledAsrModelDir, resolveAsrComponentRoots } from "../modules/a
 import { transcribeWithLocalAsrModel } from "../modules/asr/asrRuntime";
 import { generateWithWorkAuthor, syncWorksToAccount } from "../library/workAttribution";
 import { submitCurrentLibraryItemToGallery } from "../gallery/galleryApiClient";
+import { prepareFeedback, readFeedbackInbox, readFeedbackMessage } from "../feedback/feedbackService";
 import { openExternalUrl } from "../app/externalUrl";
 import { openAppDataDirectory } from "../app/dataDirectory";
 import { checkForAppUpdates } from "../app/updateChecker";
+import { getAppUpdateBackupSources } from "../app/updateService";
 import { readAppUpdatePreferences, writeAppUpdatePreferences } from "../app/updatePreferences";
 import { readRecommendationPreferences, writeRecommendationPreferences } from "../library/recommendationPreferencesStore";
 import {
@@ -101,6 +103,8 @@ import {
 import {
   captureWebAssistant,
   disposeWebAssistant,
+  goBackWebAssistant,
+  quickLoginGallery,
   executeWebAssistantScript,
   hideWebAssistant,
   importWebAssistantCapture,
@@ -285,6 +289,8 @@ import {
   loginWithEmail,
   logoutAccount,
   refreshAccountSessionForced,
+  readAccountCenter,
+  openAccountManagement,
   registerWithEmail,
   startOAuthLogin,
   startOAuthLink,
@@ -318,6 +324,9 @@ export function registerIpcHandlers(): void {
   );
   ipcMain.handle(ipcChannels.appUpdateCheck, () =>
     handleResult("app:update-check", () => checkForAppUpdates()),
+  );
+  ipcMain.handle(ipcChannels.appUpdateBackupSourcesRead, () =>
+    handleResult("app:update-backup-sources-read", async () => getAppUpdateBackupSources()),
   );
   ipcMain.handle(ipcChannels.appUpdatePreferencesRead, () =>
     handleResult("app:update-preferences-read", async () => readAppUpdatePreferences()),
@@ -856,6 +865,20 @@ export function registerIpcHandlers(): void {
       ),
     ),
   );
+  ipcMain.handle(ipcChannels.galleryQuickLogin, (event) =>
+    handleResult("gallery:quick-login", () => quickLoginGallery(requireOwnerWindow(event))),
+  );
+  ipcMain.handle(ipcChannels.webAssistantGoBack, (event, platform?: unknown, customUrl?: unknown) =>
+    handleResult("web-assistant:go-back", () =>
+      Promise.resolve(
+        goBackWebAssistant(
+          requireOwnerWindow(event),
+          normalizeWebAssistantPlatform(platform),
+          normalizeWebAssistantCustomUrl(customUrl),
+        ),
+      ),
+    ),
+  );
   ipcMain.handle(ipcChannels.webAssistantBounds, (event, payload: unknown) =>
     handleResult("web-assistant:bounds", () => {
       const boundsPayload = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
@@ -1237,7 +1260,27 @@ export function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(ipcChannels.logExport, (event, options?: unknown) =>
-    handleResult("log:export", () => runExportTask(event.sender, "导出应用日志", () => exportLogs(normalizeLogExportOptions(options)))),
+    handleResult("log:export", () => runExportTask(event.sender, "处理信息反馈", () => {
+      const normalized = normalizeLogExportOptions(options);
+      return normalized.purpose === "feedback" ? prepareFeedback(normalized) : exportLogs(normalized);
+    })),
+  );
+
+  ipcMain.handle(ipcChannels.accountReadFeedbackInbox, (_event, force: unknown) =>
+    handleResult("account:read-feedback-inbox", () => {
+      if (force !== undefined && typeof force !== "boolean") {
+        throw new AppError("ACCOUNT_INPUT_INVALID", "反馈收件箱刷新参数无效。");
+      }
+      return readFeedbackInbox(force === true);
+    }),
+  );
+  ipcMain.handle(ipcChannels.accountReadFeedbackMessage, (_event, id: unknown) =>
+    handleResult("account:read-feedback-message", () => {
+      if (typeof id !== "string") {
+        throw new AppError("ACCOUNT_INPUT_INVALID", "反馈消息编号无效。");
+      }
+      return readFeedbackMessage(id);
+    }),
   );
 
   ipcMain.handle(ipcChannels.accountGetStatus, () =>
@@ -1280,6 +1323,15 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(ipcChannels.accountRefresh, () =>
     handleResult("account:refresh", () => refreshAccountSessionForced()),
   );
+  ipcMain.handle(ipcChannels.accountReadCenter, (_event, force: unknown) =>
+    handleResult("account:read-center", () => {
+      if (force !== undefined && typeof force !== "boolean") throw new AppError("ACCOUNT_INPUT_INVALID", "账户刷新参数无效。");
+      return readAccountCenter(force === true);
+    }),
+  );
+  ipcMain.handle(ipcChannels.accountOpenManagement, () =>
+    handleResult("account:open-management", () => openAccountManagement()),
+  );
   ipcMain.handle(ipcChannels.accountUpdateProfile, (_event, input: unknown) =>
     handleResult("account:update-profile", () =>
       updateCurrentAccountProfile(input as AccountProfileUpdateInput),
@@ -1303,7 +1355,7 @@ function normalizeLogExportOptions(input: unknown): {
   minLevel?: "DEBUG" | "INFO" | "WARN" | "ERROR";
   range?: "today" | "7d" | "all";
   format?: "txt" | "zip";
-  purpose?: "save" | "feedback";
+  purpose?: "save" | "feedback" | "github";
 } {
   if (!input || typeof input !== "object") {
     return {};
@@ -1319,7 +1371,7 @@ function normalizeLogExportOptions(input: unknown): {
       : undefined;
   const range = record.range === "today" || record.range === "7d" || record.range === "all" ? record.range : undefined;
   const format = record.format === "txt" || record.format === "zip" ? record.format : undefined;
-  const purpose = record.purpose === "feedback" || record.purpose === "save" ? record.purpose : undefined;
+  const purpose = record.purpose === "feedback" || record.purpose === "github" || record.purpose === "save" ? record.purpose : undefined;
 
   return { minLevel, range, format, purpose };
 }

@@ -1,4 +1,5 @@
 ﻿const fs = require("node:fs");
+const { createHash } = require("node:crypto");
 const path = require("node:path");
 const JavaScriptObfuscator = require("javascript-obfuscator");
 
@@ -149,7 +150,9 @@ function obfuscateDirectory(targetDir) {
       continue;
     }
 
-    const result = JavaScriptObfuscator.obfuscate(sourceCode, sensitiveOptions);
+    // Rebuilding the same source for another edition must yield the same ASAR payload.
+    const seed = createHash("sha256").update(sourceCode).digest().readUInt32LE(0) || 1;
+    const result = JavaScriptObfuscator.obfuscate(sourceCode, { ...sensitiveOptions, seed });
     fs.writeFileSync(filePath, result.getObfuscatedCode(), "utf8");
     obfuscatedCount += 1;
     sensitiveCount += 1;

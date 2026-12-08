@@ -299,6 +299,31 @@ export function mergeLibraryDirectoryNodes({ roots, items, settings }: MergeDire
     base.legacyGroupingDone = true;
   }
 
+  // Discovered folders follow their media. Manual empty folders and explicit
+  // assignments remain valid, including their presentation ancestors.
+  const isDiscoveredFolder = (node: LibraryDirectoryNode) => node.kind === "folder" ||
+    node.id.startsWith("library-copied-source:") || node.id.startsWith("library-legacy-series:") || node.id === "library-legacy-imports";
+  const retainedNodeIds = new Set(physicalParentById.keys());
+  const retainAncestors = (nodeId: string) => {
+    const visited = new Set<string>();
+    let current = existingById.get(nodeId);
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id);
+      retainedNodeIds.add(current.id);
+      current = current.parentId ? existingById.get(current.parentId) : undefined;
+    }
+  };
+  for (const node of existingById.values()) {
+    if (!isDiscoveredFolder(node) || physicalParentById.has(node.id)) retainAncestors(node.id);
+  }
+  for (const item of items) {
+    const assignedId = base.itemFolderIds[item.id];
+    if (assignedId) retainAncestors(assignedId);
+  }
+  for (const [id, node] of existingById) {
+    if (isDiscoveredFolder(node) && !retainedNodeIds.has(id)) existingById.delete(id);
+  }
+
   const nodes = Array.from(existingById.values()).map((node) => {
     if (node.kind === "root") {
       return { ...node, parentId: null };

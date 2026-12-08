@@ -7,9 +7,10 @@ import {
   type AccountLoginProviderId,
   type AccountProviderId,
   type AccountSession,
+  type AccountUser,
   type AccountOAuthStartResult,
 } from "../../../../src/features/account/types/account";
-import { AccountError } from "../errors";
+import { AccountError, IgnoredOAuthCallbackError } from "../errors";
 import { logger } from "../../appLogger";
 import { generateCodeChallenge, generateCodeVerifier, generateOAuthState, safeEqual } from "./pkce";
 import {
@@ -71,9 +72,10 @@ let activeBrowserLink: { cancel: () => void } | null = null;
 export async function startBrowserLink(
   provider: "google" | "linuxdo" | "github",
   expectedUid: string,
-  accessToken: () => string,
+  accessToken: () => Promise<string>,
   onSuccess: (user: AccountSession["user"]) => Promise<void>,
   onError: (error: AccountError) => void,
+  readAccount?: () => Promise<AccountUser>,
 ): Promise<OAuthLoginStartResult> {
   if (activeBrowserLink || activeDevice || loginStartInFlight || getPendingOAuthSession()) {
     throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_IN_PROGRESS, "已有账号操作正在进行，请先完成或取消。");
@@ -87,7 +89,7 @@ export async function startBrowserLink(
   const poll = async () => {
     if (!active()) return;
     try {
-      const user = await readGuliLinkedAccount(accessToken());
+      const user = await (readAccount ? readAccount() : readGuliLinkedAccount(await accessToken()));
       if (!active()) return;
       if (user.uid !== expectedUid) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "当前账户已变化，请重新关联。");
       if (user.identities?.some((identity) => identity.provider === provider)) {
@@ -106,7 +108,7 @@ export async function startBrowserLink(
     if (active()) { timer = setTimeout(() => void poll(), 3000); timer.unref?.(); }
   };
   try {
-    const url = await startGuliIdentityLink(accessToken(), provider);
+    const url = await startGuliIdentityLink(await accessToken(), provider);
     if (!active()) throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_CANCELLED, "已取消等待关联。");
     await openOAuthAuthorizationWindow(url);
     if (!active()) throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_CANCELLED, "已取消等待关联。");
@@ -119,12 +121,14 @@ export async function startBrowserLink(
 }
 
 export async function startDeviceLogin(
-  onSuccess: (session: AccountSession) => void,
+  onSuccess: (session: AccountSession, assertCurrent: () => void) => void,
   onError: (error: AccountError) => void,
 ): Promise<OAuthLoginStartResult> {
   if (activeBrowserLink || activeDevice || loginStartInFlight || getPendingOAuthSession()) {
     throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_IN_PROGRESS, "已有账号操作正在进行，请先完成或取消。");
   }
+  const flowVersion = ++oauthFlowVersion;
+  const assertFlowCurrent = () => { if (flowVersion !== oauthFlowVersion) throw new IgnoredOAuthCallbackError(); };
   let cancelled = false;
   let flow: Awaited<ReturnType<typeof startGuliDeviceAuthorization>> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -156,7 +160,7 @@ export async function startDeviceLogin(
     void flow.wait().then((session) => {
       if (cancelled || activeDevice !== job || Date.now() >= expiresAt) return;
       job.cancel();
-      onSuccess(session);
+      onSuccess(session, assertFlowCurrent);
     }, (error: AccountError) => {
       if (cancelled || activeDevice !== job) return;
       job.cancel();
@@ -309,6 +313,8 @@ async function startLoginInternal(
 /** 用户明确取消当前安全授权后，允许下一次授权重新建立事务。 */
 export function cancelLogin(): { cancelled: boolean } {
   oauthFlowVersion += 1;
+  // A canceled discovery/open operation can finish later without blocking retry.
+  loginStartInFlight = null;
   if (activeBrowserLink) { activeBrowserLink.cancel(); return { cancelled: true }; }
   if (activeDevice) {
     activeDevice.cancel();
@@ -330,6 +336,8 @@ export async function handleCallback(
   loginProvider: AccountLoginProviderId;
   purpose: AccountOAuthPurpose;
   expectedUid?: string;
+  /** Main-only assertion, carried through the final encrypted session write. */
+  assertCurrent: () => void;
 }> {
   const url = parseOAuthCallbackUrl(rawUrl);
   const parameters = url.searchParams;
@@ -338,18 +346,18 @@ export async function handleCallback(
   const code = parameters.get("code") ?? "";
   if (["state", "code", "error", "iss"].some((key) => parameters.getAll(key).length > 1)
       || !state || (!code && !callbackError) || (parameters.has("code") && parameters.has("error"))) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 回调缺少必要参数或包含冲突参数。");
+    throw new IgnoredOAuthCallbackError();
   }
 
   // Success and error callbacks must both belong to a live, single-use transaction.
   const pending = peekPendingOAuthSession(state);
   if (!pending || !safeEqual(pending.state, state)) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 回调不合法：state 缺失、过期或已被使用。");
+    throw new IgnoredOAuthCallbackError();
   }
   const callbackIssuer = parameters.get("iss");
   if ((parameters.has("iss") && !safeEqual(callbackIssuer ?? "", pending.issuer))
       || !pending.nonce || !/^[A-Za-z0-9._~-]{43,128}$/u.test(pending.codeVerifier)) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "OAuth 事务校验失败，请重新尝试登录。");
+    throw new IgnoredOAuthCallbackError();
   }
   consumePendingOAuthSession(state);
 
@@ -379,7 +387,7 @@ export async function handleCallback(
 
   const assertTransactionActive = () => {
     if (pending.flowVersion !== undefined && pending.flowVersion !== oauthFlowVersion) {
-      throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_CANCELLED, "已取消授权。");
+      throw new IgnoredOAuthCallbackError();
     }
     if (Date.now() >= pending.expiresAt) {
       throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_EXPIRED, "登录事务已过期，请重新尝试。");
@@ -391,6 +399,7 @@ export async function handleCallback(
       state,
       nonce: pending.nonce,
       codeVerifier: pending.codeVerifier,
+      assertCurrent: assertTransactionActive,
     });
   } catch (error) {
     assertTransactionActive();
@@ -410,6 +419,7 @@ export async function handleCallback(
     loginProvider: pending.loginProvider ?? "email",
     purpose: pending.purpose ?? "login",
     ...(pending.expectedUid ? { expectedUid: pending.expectedUid } : {}),
+    assertCurrent: assertTransactionActive,
   };
 }
 

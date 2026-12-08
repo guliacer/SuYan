@@ -26,6 +26,34 @@ export function buildAiErrorPresentation(
   code: string,
   fallbackMessage: string,
   target?: string,
+  localModel = false,
+): AiErrorPresentation {
+  const presentation = buildDefaultAiErrorPresentation(code, fallbackMessage, target);
+  if (!localModel || !["image-reverse", "image-category", "image-tags", "image-safety", "prompt-category", "prompt-tags", "prompt-optimization", "prompt-translation"].includes(target ?? "")) {
+    return presentation;
+  }
+
+  const thinkingAdvice = "在 KVMem / Strata 等本地加载引擎中关闭 Thinking / Reasoning 后重试";
+  if (code === "AI_REMOTE_TIMEOUT" || code === "AI_OLLAMA_TIMEOUT") {
+    return {
+      ...presentation,
+      title: "本地模型响应超时",
+      summary: "本地模型在 300 秒内未返回完整结果。建议在本地加载引擎中关闭 Thinking / Reasoning 后重试。",
+      cause: "首次加载、单并发排队或本地引擎未应用关闭思考参数，都可能延长推理时间。素言请求已附带关闭思考参数。",
+      actions: [thinkingAdvice, "等待模型加载完成，并减少同时提交的任务", "仍然失败时，检查本地服务日志或改用更轻量的视觉模型"],
+    };
+  }
+
+  if (["AI_REMOTE_REQUEST_FAILED", "AI_REMOTE_RESPONSE_INVALID", "AI_OLLAMA_REQUEST_FAILED", "AI_OLLAMA_RESPONSE_INVALID"].includes(code)) {
+    return { ...presentation, actions: [thinkingAdvice, ...presentation.actions] };
+  }
+  return presentation;
+}
+
+function buildDefaultAiErrorPresentation(
+  code: string,
+  fallbackMessage: string,
+  target?: string,
 ): AiErrorPresentation {
   const targetLabel = targetLabels[target ?? ""] ?? "AI \u5206\u6790";
   const message = normalizeRemoteMessage(fallbackMessage);

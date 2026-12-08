@@ -51,6 +51,10 @@ export function AppDialog({
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // Nested dialogs (for example, a message reader inside the account dialog)
+      // must consume keyboard events only at the topmost layer.
+      const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+      if (dialogs[dialogs.length - 1] !== panelRef.current) return;
       if (event.key === "Escape") {
         event.preventDefault();
         onClose();

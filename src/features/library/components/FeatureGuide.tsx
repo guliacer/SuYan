@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, CircleHelp, X } from "lucide-react";
 import { createPortal } from "react-dom";
 import { Button } from "@/components/ui/Button";
 import { useLocale } from "@/components/LocaleProvider";
-import { clampOverlayPosition, getAppOverlayBounds } from "@/components/ui/overlayPosition";
+import { getAppOverlayBounds } from "@/components/ui/overlayPosition";
 import { featureGuideDefinitions } from "./featureGuides";
 
 type FeatureGuideProps = {
@@ -218,21 +218,9 @@ export function FeatureGuide({ guideId, onComplete, onStepChange }: FeatureGuide
 
   const isLastStep = stepIndex === definition.steps.length - 1;
   const overlayBounds = getAppOverlayBounds(viewportPadding);
-  const cardWidth = Math.min(popoverWidth, Math.max(280, window.innerWidth - viewportPadding * 2));
-  const left = targetRect
-    ? clampOverlayPosition(targetRect.left, cardWidth, overlayBounds.left, overlayBounds.right)
-    : Math.max(overlayBounds.left, (overlayBounds.left + overlayBounds.right - cardWidth) / 2);
-  const hasRoomBelow = targetRect ? targetRect.bottom + 12 + popoverHeight <= overlayBounds.bottom : false;
-  const top = targetRect
-    ? hasRoomBelow
-      ? targetRect.bottom + 12
-      : clampOverlayPosition(targetRect.top - popoverHeight - 12, popoverHeight, overlayBounds.top, overlayBounds.bottom)
-    : clampOverlayPosition(
-        (overlayBounds.top + overlayBounds.bottom - popoverHeight) / 2,
-        popoverHeight,
-        overlayBounds.top,
-        overlayBounds.bottom,
-      );
+  const cardWidth = Math.min(popoverWidth, overlayBounds.right - overlayBounds.left);
+  const left = (overlayBounds.left + overlayBounds.right) / 2;
+  const top = (overlayBounds.top + overlayBounds.bottom) / 2;
 
   const finish = () => {
     if (isSaving) {
@@ -276,9 +264,10 @@ export function FeatureGuide({ guideId, onComplete, onStepChange }: FeatureGuide
         role="dialog"
         style={{
           left,
-          maxHeight: Math.max(180, overlayBounds.bottom - top),
+          maxHeight: overlayBounds.bottom - overlayBounds.top,
           maxWidth: overlayBounds.right - overlayBounds.left,
           top,
+          transform: "translate(-50%, -50%)",
           width: cardWidth,
         }}
       >

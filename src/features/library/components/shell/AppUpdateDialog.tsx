@@ -1,49 +1,64 @@
-import { useState, type CSSProperties } from "react";
-import { Check, CheckCircle2, Download, ExternalLink, LoaderCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Check, Copy, Download, ExternalLink } from "lucide-react";
 import { AppDialog, DialogCloseButton } from "@/components/ui/AppDialog";
 import { Button } from "@/components/ui/Button";
-import { RotatingLoadingTip } from "@/components/ui/RotatingLoadingTip";
 import type { AppUpdateCheckData } from "@/types/suyanApi";
 import { useLocale } from "@/components/LocaleProvider";
+import { UPDATE_PACKAGE_OPTIONS } from "../../../../../electron/shared/updateDownloads";
+import { buildBaiduShareUrl } from "../../utils/updateDownloadLinks";
+import { ReleaseNotesHistory } from "./ReleaseNotesHistory";
 
-type AppUpdateDialogProps = {
-  update: AppUpdateCheckData;
-  onClose: () => void;
-};
-
-type UpgradeStage = "checked" | "opening" | "handed-off";
-
-const updateTipIntervalRange: readonly [number, number] = [2800, 5200];
-
-const stageDefinitions = [
-  { id: "checked" as const, label: "检查更新" },
-  { id: "opening" as const, label: "准备下载" },
-  { id: "handed-off" as const, label: "交接安装" },
-];
-
-function getCompletedPercent(stage: UpgradeStage): number {
-  return stage === "handed-off" ? 100 : 32;
-}
-
-function getCompletedStepCount(stage: UpgradeStage): number {
-  return stage === "handed-off" ? 3 : 1;
-}
-
-function getActiveStepIndex(stage: UpgradeStage): number | null {
-  return stage === "opening" ? 1 : null;
-}
+type AppUpdateDialogProps = { update: AppUpdateCheckData; onClose: () => void };
 
 export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
   const { t } = useLocale();
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [stage, setStage] = useState<UpgradeStage>("checked");
-  const latestVersion = update.latestVersion ? `v${update.latestVersion}` : t("新版本");
-  const completedPercent = getCompletedPercent(stage);
-  const completedStepCount = getCompletedStepCount(stage);
-  const activeStepIndex = getActiveStepIndex(stage);
-  const isHandoffComplete = stage === "handed-off";
-  const progressStyle = { "--upgrade-complete": `${completedPercent}%` } as CSSProperties;
+  const [openedDownload, setOpenedDownload] = useState<string | null>(null);
+  const [copiedExtractionCode, setCopiedExtractionCode] = useState("");
+  const baiduSource = update.backupSources?.baidu;
+  const baiduExtractionCode = baiduSource?.extractionCode;
+  const baiduShareUrl = buildBaiduShareUrl(baiduSource?.url ?? "", baiduExtractionCode);
+  const quarkSource = update.backupSources?.quark;
+  const latestVersion = update.latestVersion ? "v" + update.latestVersion : t("新版本");
+
+  useEffect(() => {
+    if (!copiedExtractionCode) return;
+    const timer = window.setTimeout(() => setCopiedExtractionCode(""), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copiedExtractionCode]);
+
+  function formatBytes(bytes: number): string {
+    return bytes >= 1024 * 1024 * 1024 ? (bytes / (1024 * 1024 * 1024)).toFixed(2) + " GB" : (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  async function openDownload(url: string, id: string) {
+    if (!url || isBusy) return;
+    setIsBusy(true);
+    setErrorMessage(null);
+    setOpenedDownload(null);
+    try {
+      const result = await window.suyanApi.openExternalUrl(url);
+      if (result.ok) setOpenedDownload(id);
+      else setErrorMessage(result.error.message || t("无法打开下载页面，请稍后重试。"));
+    } catch {
+      setErrorMessage(t("无法打开下载页面，请稍后重试。"));
+    } finally { setIsBusy(false); }
+  }
+  async function openBackup(url: string) { await openDownload(url, "backup"); }
+
+  async function copyExtractionCode(code: string) {
+    if (!code) return;
+    setCopiedExtractionCode("");
+    setErrorMessage(null);
+    try {
+      const result = await window.suyanApi.writeClipboardText(code);
+      if (result.ok) setCopiedExtractionCode(code);
+      else setErrorMessage(t("复制提取码失败，请重试。"));
+    } catch {
+      setErrorMessage(t("复制提取码失败，请重试。"));
+    }
+  }
 
   async function savePreference(patch: { ignoredVersion: string | null }) {
     setIsBusy(true);
@@ -69,144 +84,93 @@ export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
     }
   }
 
-  async function openReleasePage() {
-    if (!update.releaseUrl || isBusy || isHandoffComplete) {
-      return;
-    }
-
-    setIsBusy(true);
-    setStage("opening");
-    setErrorMessage(null);
-    try {
-      const result = await window.suyanApi.openExternalUrl(update.releaseUrl);
-      if (!result.ok) {
-        setStage("checked");
-        setErrorMessage(result.error.message || t("无法打开下载页面，请稍后重试。"));
-        return;
-      }
-      setStage("handed-off");
-    } catch {
-      setStage("checked");
-      setErrorMessage(t("无法打开下载页面，请稍后重试。"));
-    } finally {
-      setIsBusy(false);
-    }
-  }
-
   return (
-    <AppDialog
-      overlayClassName="z-[70] px-4 py-8"
-      panelClassName="flex max-h-full w-full max-w-lg flex-col"
-      titleId="app-update-dialog-title"
-      onClose={onClose}
-    >
+    <AppDialog overlayClassName="z-[70] px-4 py-8" panelClassName="flex max-h-full w-full max-w-lg flex-col" titleId="app-update-dialog-title" onClose={onClose}>
       <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-4">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
-            {isHandoffComplete ? <CheckCircle2 size={20} /> : <Download size={20} />}
-          </span>
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary"><Download size={20} /></span>
           <div className="min-w-0">
-            <h2 className="text-lg font-semibold" id="app-update-dialog-title">
-              {isHandoffComplete ? t("升级页面已打开") : t("发现新版本")}
-            </h2>
-            <p className="mt-1 text-xs text-muted">
-              {isHandoffComplete ? t("下载与安装将在外部安装器中继续") : t("素言有新的正式版本可供下载")}
-            </p>
+            <h2 className="text-lg font-semibold" id="app-update-dialog-title">{t("发现新版本")}</h2>
+            <p className="mt-1 text-xs text-muted">{t("选择适合自己的完整包，下载后自行安装。")}</p>
           </div>
         </div>
         <DialogCloseButton onClick={onClose} />
       </header>
-
-      <div className="grid gap-4 overflow-y-auto px-5 py-5">
+      <div className="grid min-h-0 gap-3 overflow-y-auto px-5 py-4">
         <section className="grid gap-3 rounded-xl border border-border bg-background p-4">
-          <div className="flex items-center justify-between gap-3 text-sm">
-            <span className="text-muted">{t("版本更新")}</span>
-            <span className="font-semibold text-primary">{latestVersion}</span>
-          </div>
-          <div className="flex items-center gap-3 text-xs text-muted">
-            <span>{t("当前版本")} v{update.currentVersion}</span>
-            <span aria-hidden="true" className="text-primary">→</span>
-            <span>{t("最新版本")} {latestVersion}</span>
-          </div>
-          {update.releaseName && update.releaseName !== latestVersion ? (
-            <p className="break-words text-sm leading-6 text-muted">{update.releaseName}</p>
-          ) : null}
-          <p className="text-xs leading-5 text-muted">{t("更新前建议先备份软件目录下的 data 文件夹。")}</p>
-        </section>
-
-        <section className="grid gap-3 rounded-xl border border-border bg-panel p-4" aria-label={t("升级准备进度")}>
           <div className="flex items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-semibold">{t("升级准备进度")}</h3>
-              <p className="mt-1 text-xs text-muted">
-                {t("已完成 {completed} / {total} 个步骤", { completed: completedStepCount, total: stageDefinitions.length })}
-              </p>
-            </div>
-            <span className="text-xs font-semibold text-primary">
-              {isHandoffComplete ? t("已完成") : isBusy ? t("处理中...") : t("等待开始")}
-            </span>
+            <div><p className="text-xs font-medium text-muted">{t("当前版本")}</p><p className="mt-1 text-sm font-semibold">v{update.currentVersion}</p></div>
+            <span className="shrink-0 text-primary" aria-hidden="true">→</span>
+            <div className="text-right"><p className="text-xs font-medium text-muted">{t("最新版本")}</p><p className="mt-1 inline-flex rounded-full bg-primary-soft px-3 py-1 text-sm font-semibold text-primary">{latestVersion}</p></div>
           </div>
-
-          <div
-            aria-label={t("升级准备进度")}
-            aria-valuemax={100}
-            aria-valuemin={0}
-            aria-valuenow={completedPercent}
-            className="upgrade-progress"
-            role="progressbar"
-            style={progressStyle}
-          >
-            <div className="upgrade-progress__complete" />
-            {isBusy ? <div aria-hidden="true" className="upgrade-progress__activity" /> : null}
-          </div>
-
+          <p className="text-xs leading-5 text-muted">{t("可跳过中间版本，直接下载最新完整包；不会自动安装或重启软件。")}</p>
           <div className="grid gap-2">
-            {stageDefinitions.map((definition, index) => {
-              const isComplete = index < completedStepCount;
-              const isActive = index === activeStepIndex;
+            <h3 className="text-xs font-semibold">{t("更新日志")}</h3>
+            <ReleaseNotesHistory currentVersion={update.currentVersion} latest={update.latestVersion ? { version: update.latestVersion, notes: update.releaseNotes ?? "" } : null} />
+          </div>
+        </section>
+        <section className="grid gap-2" aria-label={t("选择完整包")}>
+          <h3 className="text-sm font-semibold">{t("选择完整包")}</h3>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {UPDATE_PACKAGE_OPTIONS.map((option) => {
+              const download = update.downloads?.find((item) => item.id === option.id);
               return (
-                <div className={`upgrade-step ${isComplete ? "upgrade-step--complete" : ""} ${isActive ? "upgrade-step--active" : ""}`.trim()} key={definition.id}>
-                  <span className="upgrade-step__marker">
-                    {isComplete ? <Check size={13} /> : isActive ? <LoaderCircle className="animate-spin" size={13} /> : index + 1}
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-xs font-medium">{t(definition.label)}</span>
-                    {isActive ? <span className="mt-0.5 block text-[11px] text-muted">{t("正在处理这一阶段")}</span> : null}
-                  </span>
+                <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-background p-3" key={option.id}>
+                  <p className="text-sm font-semibold">{t(option.title)}</p>
+                  <p className="flex-1 text-xs leading-5 text-muted">{t(option.description)}</p>
+                  <p className="text-xs text-muted">{download ? formatBytes(download.bytes) : t("暂未提供下载直链")}</p>
+                  <Button className="w-full" disabled={isBusy || !download} icon={openedDownload === option.id ? <Check size={14} /> : <Download size={14} />} maxWidth={false} onClick={() => { if (download) void openDownload(download.url, option.id); }} size="sm" variant="secondary">
+                    {openedDownload === option.id ? t("再次打开下载") : t("下载此包")}
+                  </Button>
                 </div>
               );
             })}
           </div>
-
-          {isBusy || isHandoffComplete ? (
-            <RotatingLoadingTip intervalRangeMs={updateTipIntervalRange} kind="update" />
-          ) : null}
-          <p className="text-xs leading-5 text-muted">
-            {isHandoffComplete ? t("下载页面已打开，后续安装由外部安装器完成。") : isBusy ? t("正在打开可信下载页面，请稍候。") : t("检查已完成，确认后再开始打开下载页面。")}
-          </p>
+          {(update.downloads?.length ?? 0) < 4 ? <p className="text-xs leading-5 text-muted">{t("部分完整包暂无直链，可前往发布页或网盘选择下载。")}</p> : null}
+          <p className="text-xs leading-5 text-muted">{t("已有组件可选择无依赖版；完整依赖版附带本地媒体与识别组件。")}</p>
+          <p className="text-xs leading-5 text-muted">{t("安装版选择原软件目录；便携版退出软件后解压到原目录，保留 data 和 logs 文件夹。")}</p>
         </section>
-
-        {errorMessage ? (
-          <p className="rounded-lg border border-danger/20 bg-danger-soft/40 px-3 py-2 text-sm leading-6 text-danger" role="alert">
-            {errorMessage}
-          </p>
-        ) : null}
-
+        {openedDownload ? <p className="rounded-lg bg-primary-soft px-3 py-2 text-xs leading-5 text-primary" role="status">{t("下载链接已打开，请在浏览器中完成下载后自行安装。")}</p> : null}
+        {errorMessage ? <p className="rounded-lg border border-danger/20 bg-danger-soft/40 px-3 py-2 text-sm leading-6 text-danger" role="alert">{errorMessage}</p> : null}
         <div className="grid gap-2">
-          <Button
-            disabled={isBusy || (!isHandoffComplete && !update.releaseUrl)}
-            icon={isHandoffComplete ? <CheckCircle2 size={16} /> : <ExternalLink size={16} />}
-            onClick={() => {
-              if (isHandoffComplete) {
-                onClose();
-                return;
-              }
-              void openReleasePage();
-            }}
-            variant="primary"
-          >
-            {isHandoffComplete ? t("关闭升级提示") : isBusy ? t("正在打开下载页面...") : t("前往下载并升级")}
-          </Button>
+          <Button className="w-full" disabled={isBusy || !update.releaseUrl} icon={<ExternalLink size={16} />} maxWidth={false} onClick={() => { if (update.releaseUrl) void openDownload(update.releaseUrl, "release"); }} variant="ghost">{t("打开发布页")}</Button>
+          {baiduSource?.url || quarkSource?.url ? (
+            <section className="grid gap-2 rounded-xl border border-border bg-background p-3" aria-label={t("备用下载入口")}>
+              <span className="text-xs font-semibold">{t("备用下载入口")}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {baiduSource?.url ? (
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <Button className="shrink-0" disabled={isBusy} icon={<ExternalLink size={13} />} onClick={() => void openBackup(baiduShareUrl)} size="sm" variant="secondary">
+                      {t("百度网盘")}
+                    </Button>
+                    {baiduExtractionCode ? (
+                      <div className="flex min-w-0 items-center gap-1.5 rounded-lg border border-border bg-panel py-1 pl-2.5 pr-1">
+                        <span className="shrink-0 text-[11px] text-muted">{t("百度提取码：")}</span>
+                        <code className="select-all truncate font-mono text-xs font-semibold text-foreground" title={baiduExtractionCode}>{baiduExtractionCode}</code>
+                        <Button
+                          aria-label={copiedExtractionCode === baiduExtractionCode ? t("已复制") : t("复制提取码")}
+                          aria-live="polite"
+                          className="shrink-0"
+                          disabled={isBusy}
+                          icon={copiedExtractionCode === baiduExtractionCode ? <Check size={13} /> : <Copy size={13} />}
+                          onClick={() => void copyExtractionCode(baiduExtractionCode)}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          {copiedExtractionCode === baiduExtractionCode ? t("已复制") : t("复制提取码")}
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+                {quarkSource?.url ? (
+                  <Button className="shrink-0" disabled={isBusy} icon={<ExternalLink size={13} />} onClick={() => void openBackup(quarkSource.url)} size="sm" variant="secondary">
+                    {t("夸克网盘")}
+                  </Button>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
           <div className="grid grid-cols-2 gap-2">
             <Button disabled={isBusy} onClick={onClose} variant="secondary">
               {t("下次提醒")}

@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { AppError } from "../ipc/errors";
-import { getAccountBackupKey, getAuthorInfo } from "../account/accountService";
+import { getAccountBackupKey, getAuthorInfo, captureAccountIdentity } from "../account/accountService";
 import { parseBackupFile, serializePlainBackup } from "./aiSettingsBackup";
 import { normalizeAiProviderSettings, type AiProviderSettingsCollection } from "./aiSettingsModel";
 
@@ -12,8 +12,10 @@ function aad(e: Pick<AccountBackupEnvelope, "ownerUid" | "keyId" | "exportedAt">
 export async function serializeAccountBackup(settings: AiProviderSettingsCollection): Promise<AccountBackupEnvelope> {
   const user = getAuthorInfo();
   if (!user) throw new AppError("AI_BACKUP_LOGIN_REQUIRED", "请先登录再导出账户加密备份。");
+  const guard = captureAccountIdentity();
   const material = await getAccountBackupKey(user.uid);
   try {
+    guard.assertCurrent();
     const normalized = normalizeAiProviderSettings(settings);
     const payload = { ...serializePlainBackup(normalized), activeProfileId: normalized.activeProfileId,
       profiles: normalized.profiles.map(profile => ({ ...profile, hasApiKey: Boolean(profile.apiKey) })) };
@@ -35,8 +37,10 @@ export async function parseAccountBackup(value: unknown) {
   const user = getAuthorInfo();
   if (!user) throw new AppError("AI_BACKUP_LOGIN_REQUIRED", "请先登录导出此备份的账户。");
   if (user.uid !== e.ownerUid) throw new AppError("AI_BACKUP_WRONG_ACCOUNT", "此备份属于另一个账户，请登录导出时的同一账户。");
+  const guard = captureAccountIdentity();
   const material = await getAccountBackupKey(e.ownerUid, e.keyId);
   try {
+    guard.assertCurrent();
     const iv = Buffer.from(e.iv, "base64");
     const tag = Buffer.from(e.authTag, "base64");
     if (iv.length !== 12 || tag.length !== 16) throw new Error("invalid envelope");
@@ -45,8 +49,10 @@ export async function parseAccountBackup(value: unknown) {
     const plaintext = Buffer.concat([cipher.update(Buffer.from(e.ciphertext, "base64")), cipher.final()]).toString("utf8");
     const parsed = parseBackupFile(plaintext);
     if (!parsed.ok) throw new Error("invalid payload");
+    guard.assertCurrent();
     return { payload: parsed.data, ownerUid: e.ownerUid, keyId: e.keyId };
   } catch {
+    guard.assertCurrent();
     throw new AppError("AI_BACKUP_DECRYPT_FAILED", "账户备份解密失败，文件可能已被修改或损坏。");
   } finally { material.key.fill(0); }
 }

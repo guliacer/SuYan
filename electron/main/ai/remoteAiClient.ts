@@ -26,6 +26,7 @@ import {
   normalizeRemotePromptAnalysisV2,
   remoteAnalysisV2FromLegacy,
 } from "../../../src/features/library/utils/remoteAnalysisV2";
+import { getLocalAiThinkingOptions, isLocalAiProvider, LOCAL_AI_REQUEST_TIMEOUT_MS } from "../../../src/features/library/utils/localAi";
 import { AppError } from "../ipc/errors";
 import { resolveLibraryMediaPath } from "../library/mediaLookup";
 import { getSharp } from "../runtime/imageRuntime";
@@ -126,15 +127,18 @@ export async function analyzePromptRemotely(
   assertRemoteSettings(settings);
   const startedAt = Date.now();
   const budget = getAnalysisRequestBudget(payload.target);
+  const localModel = isLocalAiProvider(settings);
+  const taskTimeoutMs = localModel ? LOCAL_AI_REQUEST_TIMEOUT_MS : budget.timeoutMs;
+  const localTaskDeadlineMs = localModel ? startedAt + LOCAL_AI_REQUEST_TIMEOUT_MS : undefined;
 
   try {
     const bodyReadyAt = Date.now();
     const body = await buildAnalysisBody(settings, payload);
-    let response = await requestChatCompletions(settings, body, true, budget.timeoutMs);
+    let response = await requestChatCompletions(settings, body, true, taskTimeoutMs, localTaskDeadlineMs);
     let parsedAnalysis: RemotePromptAnalysisV2;
     try {
       const content = readAssistantContent(response);
-      parsedAnalysis = parseRemotePromptAnalysisV2Content(content, payload.target);
+      parsedAnalysis = parseRemotePromptAnalysisV2Content(content, payload.target, payload.includeTags);
     } catch (contentError) {
       // 以下两种情况都会触发重试：
       // 1. 某些模型对 response_format: json_object 支持不佳，返回 200 但 content 为 null。
@@ -155,7 +159,7 @@ export async function analyzePromptRemotely(
           : budget.maxTokens;
         const retryMaxTokens = Math.min(Math.max(originalMaxTokens * 2, 12_000), 16_000);
         bodyWithoutResponseFormat.max_tokens = retryMaxTokens;
-        const retryTimeoutMs = Math.max(budget.timeoutMs, reasoningRetryTimeoutMs);
+        const retryTimeoutMs = localModel ? taskTimeoutMs : Math.max(budget.timeoutMs, reasoningRetryTimeoutMs);
         logAiEvent("warn", "analyze:retry-without-response-format", {
           target: payload.target,
           reason: contentError.message,
@@ -166,9 +170,10 @@ export async function analyzePromptRemotely(
           bodyWithoutResponseFormat,
           false,
           retryTimeoutMs,
+          localTaskDeadlineMs,
         );
         const retryContent = readAssistantContent(response);
-        parsedAnalysis = parseRemotePromptAnalysisV2Content(retryContent, payload.target);
+        parsedAnalysis = parseRemotePromptAnalysisV2Content(retryContent, payload.target, payload.includeTags);
       } else {
         throw contentError;
       }
@@ -179,7 +184,7 @@ export async function analyzePromptRemotely(
       ok: true,
       prepareMs: bodyReadyAt - startedAt,
       target: payload.target,
-      timeoutMs: budget.timeoutMs,
+      timeoutMs: taskTimeoutMs,
     });
     return parsedAnalysis;
   } catch (error) {
@@ -431,6 +436,7 @@ export async function reverseImagePromptRemotely(
         temperature: 0.2,
         max_tokens: 1400,
         stream: false,
+        ...getLocalAiThinkingOptions(settings),
       },
       false,
       generationRequestTimeoutMs,
@@ -473,6 +479,9 @@ export async function testRemoteConnection(settings: AiProviderSettings): Promis
       temperature: 0,
       max_tokens: 16,
     },
+    false,
+    requestTimeoutMs,
+    undefined,
     false,
   );
 
@@ -688,15 +697,23 @@ function legacyAnalysisFromRecord(parsed: Record<string, unknown>): RemotePrompt
  * read then lifted to V2 at reduced confidence so downstream scoring can tell
  * verified structure apart from legacy guesses.
  */
-export function parseRemotePromptAnalysisV2Content(content: string, target?: AiAnalyzePromptPayload["target"]): RemotePromptAnalysisV2 {
+export function parseRemotePromptAnalysisV2Content(
+  content: string,
+  target?: AiAnalyzePromptPayload["target"],
+  includeTags = false,
+): RemotePromptAnalysisV2 {
   const parsed = parseJsonObject(stripJsonFence(content));
 
   if (!isRecord(parsed)) {
     throw new AppError("AI_REMOTE_RESPONSE_INVALID", "远程 AI 返回结构不合法。");
   }
 
+  if (includeTags && (!Array.isArray(parsed.categories) || !Array.isArray(parsed.tags))) {
+    throw new AppError("AI_REMOTE_RESPONSE_INVALID", "同时分析需要返回分类和标签两个数组。请检查模型输出后重试。");
+  }
+
   return (
-    normalizeRemotePromptAnalysisV2(parsed, { allowEmptyTags: target === "image-tags" || target === "prompt-tags" }) ??
+    normalizeRemotePromptAnalysisV2(parsed, { allowEmptyTags: includeTags || target === "image-tags" || target === "prompt-tags" }) ??
     remoteAnalysisV2FromLegacy(legacyAnalysisFromRecord(parsed))
   );
 }
@@ -830,12 +847,17 @@ export async function requestChatCompletions(
   body: Record<string, unknown>,
   allowResponseFormatRetry: boolean,
   timeoutMs = requestTimeoutMs,
-  deadlineMs = Date.now() + timeoutMs,
+  deadlineMs?: number,
+  extendLocalTimeout = true,
 ): Promise<unknown> {
+  const effectiveTimeoutMs = extendLocalTimeout && isLocalAiProvider(settings)
+    ? LOCAL_AI_REQUEST_TIMEOUT_MS
+    : timeoutMs;
+  const effectiveDeadlineMs = deadlineMs ?? Date.now() + effectiveTimeoutMs;
   const endpoint = normalizeChatEndpoint(settings.baseUrl);
 
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
-    const remainingMs = deadlineMs - Date.now();
+    const remainingMs = effectiveDeadlineMs - Date.now();
     if (remainingMs <= 0) {
       throw new AppError("AI_REMOTE_TIMEOUT", "远程 AI 响应超时，请稍后重试。");
     }
@@ -846,7 +868,7 @@ export async function requestChatCompletions(
     try {
       // All current callers need a single completed response. Some OpenAI-compatible
       // gateways default to SSE when this field is omitted, so make the contract explicit.
-      const requestBody = body.stream === undefined ? { ...body, stream: false } : body;
+      const requestBody = { ...body, ...getLocalAiThinkingOptions(settings), stream: body.stream ?? false };
       const response = await platformFetch(endpoint, {
         body: JSON.stringify(requestBody),
         headers: {
@@ -861,7 +883,7 @@ export async function requestChatCompletions(
       if (!response.ok) {
         if (allowResponseFormatRetry && shouldRetryWithoutResponseFormat(response.status, responseText)) {
           const { response_format: _responseFormat, ...bodyWithoutResponseFormat } = body;
-          return requestChatCompletions(settings, bodyWithoutResponseFormat, false, timeoutMs, deadlineMs);
+          return requestChatCompletions(settings, bodyWithoutResponseFormat, false, effectiveTimeoutMs, effectiveDeadlineMs, extendLocalTimeout);
         }
 
         throw new AppError("AI_REMOTE_REQUEST_FAILED", buildRemoteRequestFailureMessage(response.status, responseText));
@@ -903,7 +925,7 @@ export async function requestChatCompletions(
       }
 
       if (attempt < maxRetries && isTransientNetworkError(error)) {
-        const retryDelayMs = Math.min(retryBaseDelayMs * (attempt + 1), Math.max(0, deadlineMs - Date.now()));
+        const retryDelayMs = Math.min(retryBaseDelayMs * (attempt + 1), Math.max(0, effectiveDeadlineMs - Date.now()));
         if (retryDelayMs <= 0) {
           throw new AppError("AI_REMOTE_TIMEOUT", "远程 AI 响应超时，请稍后重试。");
         }
@@ -1302,7 +1324,7 @@ async function buildAnalysisBody(
     messages: [
       {
         role: "system",
-        content: appendCustomInstructions(buildSystemAnalysisContent(payload.target), payload.customInstructions),
+        content: buildAnalysisSystemContent(payload),
       },
       {
         role: "user",
@@ -1440,7 +1462,9 @@ const aiCategoryDisplayBoundary =
 
 export function buildPromptCategoryAnalysisUserText(payload: AiAnalyzePromptPayload): string {
   return [
-    "请只根据当前提示词判断分类，不要参考效果图、缩略图或已有标签。",
+    payload.includeTags
+      ? "请只根据当前提示词同时判断分类与特征标签，不要参考效果图、缩略图或已有标签。"
+      : "请只根据当前提示词判断分类，不要参考效果图、缩略图或已有标签。",
     `提示词：\n${payload.prompt}`,
     negativePromptExclusionNotice,
     payload.title ? `素材标题（辅助参考）：${payload.title}` : "",
@@ -1467,7 +1491,10 @@ export function buildPromptCategoryAnalysisUserText(payload: AiAnalyzePromptPayl
     "categories 数组合计 5-15 个元素，每个 label 都必须能在提示词文本里找到依据。",
     "严禁凑数：提示词里没写的题材一律不得返回。提示词为空或过短无法判断时，categories 必须返回空数组，不要猜测。",
     "categories 数组第一个元素（primary 为 true）必须是最匹配的那个内容类型分类名称；其余分类依次排在后面，label 也必须完全等于上面的名称。",
-    "不要返回上级类目、近义词或自造类目；不要输出普通标签。",
+    payload.includeTags
+      ? "categories 不要返回上级类目、近义词或自造类目；具体特征写入 tags。"
+      : "不要返回上级类目、近义词或自造类目；不要输出普通标签。",
+    ...(payload.includeTags ? ["同时把有证据的具体特征写进 tags，分类与标签分别填写，不设最低数量。"] : []),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -1481,7 +1508,9 @@ export function buildPromptTagsAnalysisUserText(payload: AiAnalyzePromptPayload)
 export function buildImageAnalysisUserText(payload: AiAnalyzePromptPayload): string {
   if (payload.target === "image-category") {
     return [
-      "请只根据参考图判断图片分类，不要分析提示词或现有标签。",
+      payload.includeTags
+        ? "请只根据这张参考图同时判断图片分类与特征标签，不要参考标题、提示词或现有标签。"
+        : "请只根据参考图判断图片分类，不要分析提示词或现有标签。",
       "先判断图像属于哪种大类型（摄影、插画绘画、动漫二次元、3D与CG、概念设计、平面设计、UI界面、传统艺术、像素与复古、游戏美术、影视媒体、表情包与网络文化、字体与排版、产品与电商视觉、科学与医疗视觉、建筑与空间视觉、时尚与美妆视觉、混合与实验媒介），再从该类型下的细分类中选择。",
       "可选细分类如下（只能从中选择，不得新增/缩写/翻译）：",
       buildCompactCategoryCatalog(payload),
@@ -1516,6 +1545,7 @@ export function buildImageAnalysisUserText(payload: AiAnalyzePromptPayload): str
       "如果参考图不可见或无法辨认内容，categories 必须返回空数组，不要猜测。",
       "categories 数组第一个元素（primary 为 true）必须是最匹配的那个内容类型分类名称；其余分类依次排在后面，label 也必须完全等于上面列表里的名称。",
       "不要返回上级类目、维度组名（如「情绪氛围」「色彩体系」）、近义词或自造类目。",
+      ...(payload.includeTags ? ["同时把有证据的具体特征写进 tags，分类与标签分别填写，不设最低数量。"] : []),
     ].join("\n");
   }
 
@@ -1556,6 +1586,29 @@ const v2TagOutputSpec = [
   '本任务只输出标签：categories 必须为空数组 []，safety 固定为 {"rating":"unknown","confidence":0,"evidence":[]}。',
 ];
 
+const v2CombinedOutputSpec = [
+  ...v2CategoryOutputSpec.slice(0, 2),
+  ...v2TagOutputSpec.slice(0, 2),
+  "本次同时输出 categories 与 tags：分类只存稳定检索归属，标签只存有证据的具体特征，两者分别填写，不要互相复制。",
+  "标签有多少有效信息就写多少（0-15 个），没有可靠标签时 tags 返回 []，不要为凑数编造。无法识别分类时 categories 也可以为空。",
+  'safety 固定为 {"rating":"unknown","confidence":0,"evidence":[]}。',
+];
+
+/** Both transports share the same combined-task contract after scoped user rules. */
+export function buildAnalysisSystemContent(payload: AiAnalyzePromptPayload): string {
+  const combined = payload.includeTags === true &&
+    (payload.target === "image-category" || payload.target === "prompt-category");
+  const content = appendCustomInstructions(buildSystemAnalysisContent(payload.target, combined), payload.customInstructions);
+  return combined
+    ? [
+        content,
+        "【本次同时分析的输出约定】分类和标签补充规则分别只约束各自数组；其中仅输出分类/标签、清空另一数组的要求属于原独立任务，本次以同时输出两类结果为准。",
+        ...v2CombinedOutputSpec,
+        "直接返回紧凑 JSON；summary 用一句话，每条 evidence 只写一条简短依据，不输出分析过程，不重复字段或候选。",
+      ].join("\n\n")
+    : content;
+}
+
 const v2SafetyOutputSpec = [
   "本任务只做安全分级：categories 与 tags 必须为空数组 []，判定结果写进 safety 对象。",
   'safety 形如 {"rating":"safe","confidence":0.9,"evidence":["支撑分级的画面依据短语"]}。',
@@ -1563,7 +1616,7 @@ const v2SafetyOutputSpec = [
   "confidence 取 0-1 小数表示把握程度；evidence 填 1-2 条能在画面里核对的依据短语，不要写露骨细节。",
 ];
 
-export function buildSystemAnalysisContent(target: AiAnalyzePromptPayload["target"]): string {
+export function buildSystemAnalysisContent(target: AiAnalyzePromptPayload["target"], includeTags = false): string {
   if (target === "image-category") {
     return [
       ...v2JsonContractBase,
@@ -1582,8 +1635,8 @@ export function buildSystemAnalysisContent(target: AiAnalyzePromptPayload["targe
       "看不到参考图、图片无法辨认时，categories 返回空数组，不要用分类列表里的词猜测。",
       "素材是否由 AI 生成不是分类依据。写实摄影效果的 AI 图必须归入摄影分类；「AI艺术」「生成艺术」仅用于画面本身是抽象生成美学、无具体题材时。",
       aiCategoryDisplayBoundary,
-      "不要分析提示词；不要输出普通特征标签。",
-      ...v2CategoryOutputSpec,
+      includeTags ? "不要分析提示词；同时识别画面中的具体特征标签。" : "不要分析提示词；不要输出普通特征标签。",
+      ...(includeTags ? [tagRecognitionPolicy] : v2CategoryOutputSpec),
     ].join("\n");
   }
 
@@ -1603,8 +1656,8 @@ export function buildSystemAnalysisContent(target: AiAnalyzePromptPayload["targe
       "素材是否由 AI 生成不是分类依据。描述写实摄影效果的提示词必须归入摄影分类；「AI艺术」「生成艺术」仅用于提示词本身描述抽象生成美学时。",
       portraitCategoryBoundary,
       aiCategoryDisplayBoundary,
-      "不要推断效果图；不要输出普通特征标签。",
-      ...v2CategoryOutputSpec,
+      includeTags ? "不要推断效果图；同时识别提示词明确描述的具体特征标签。" : "不要推断效果图；不要输出普通特征标签。",
+      ...(includeTags ? [tagRecognitionPolicy] : v2CategoryOutputSpec),
     ].join("\n");
   }
 
@@ -2563,9 +2616,9 @@ export function buildAgnesVideoRequestBody(
 }
 
 /** Agnes Video 2.5 documents a narrower ratio allow-list than the image canvas. */
-export function normalizeAgnesVideoRatio(ratio: AiImageGenerationRatio): Exclude<AiImageGenerationRatio, "2:3" | "3:2"> {
-  if (ratio === "2:3") return "3:4";
-  if (ratio === "3:2") return "4:3";
+export function normalizeAgnesVideoRatio(ratio: AiImageGenerationRatio): Exclude<AiImageGenerationRatio, "2:3" | "3:2" | "5:4" | "4:5"> {
+  if (ratio === "2:3" || ratio === "4:5") return "3:4";
+  if (ratio === "3:2" || ratio === "5:4") return "4:3";
   return ratio;
 }
 
@@ -2843,6 +2896,8 @@ export function normalizeAgnesImageSize(size: AiImageGenerationPayload["size"]):
 
 const agnesOutputDimensions: Readonly<Record<AiImageGenerationRatio, Readonly<Record<AiImageGenerationResolution, readonly [number, number]>>>> = {
   "1:1": { "1K": [1024, 1024], "2K": [2048, 2048], "3K": [3072, 3072], "4K": [4096, 4096] },
+  "5:4": { "1K": [1280, 1024], "2K": [2560, 2048], "3K": [3840, 3072], "4K": [5120, 4096] },
+  "4:5": { "1K": [1024, 1280], "2K": [2048, 2560], "3K": [3072, 3840], "4K": [4096, 5120] },
   "3:4": { "1K": [864, 1152], "2K": [1728, 2304], "3K": [2592, 3456], "4K": [3456, 4608] },
   "4:3": { "1K": [1152, 864], "2K": [2304, 1728], "3K": [3456, 2592], "4K": [4608, 3456] },
   "16:9": { "1K": [1312, 736], "2K": [2624, 1472], "3K": [3936, 2208], "4K": [5248, 2944] },

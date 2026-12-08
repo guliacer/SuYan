@@ -1936,83 +1936,82 @@ body {
 }
 
 .category-analysis-pool__rain {
+  --analysis-rain-color: color-mix(in srgb, var(--color-capsule-mist-foreground) 68%, var(--color-primary) 32%);
+  --analysis-rain-highlight: color-mix(in srgb, var(--color-panel) 86%, var(--color-primary) 14%);
   position: absolute;
   inset: 0;
   z-index: 2;
   overflow: hidden;
+  border-radius: inherit;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 180ms ease;
+  transition: opacity 420ms ease-out;
 }
 
-.category-analysis-pool--running .category-analysis-pool__rain {
+.category-analysis-pool__rain[data-running="true"] {
   opacity: 1;
 }
 
-.category-analysis-pool__rain span {
+.category-analysis-pool__rain-layer {
   position: absolute;
-  top: -1rem;
-  width: 0.42rem;
-  height: 0.72rem;
-  border-radius: 999px 999px 999px 14%;
-  background: color-mix(in srgb, var(--analysis-progress-color) 74%, var(--color-panel));
-  box-shadow: 0 4px 10px color-mix(in srgb, var(--analysis-progress-color) 20%, transparent);
-  transform: rotate(24deg);
-  animation: category-analysis-rain-drop 1.25s linear infinite;
+  inset: 0;
 }
 
-.category-analysis-pool__rain span:nth-child(1) {
-  left: 10%;
-  animation-delay: -0.2s;
+.category-analysis-pool__rain-drop {
+  position: absolute;
+  /* The invisible track follows card height. Its streak starts and resets outside the clip. */
+  top: -4.5rem;
+  bottom: -4.5rem;
+  left: var(--rain-x);
+  width: var(--rain-width);
+  opacity: var(--rain-opacity);
+  animation: category-analysis-rain-fall var(--rain-duration) linear var(--rain-delay) infinite;
 }
 
-.category-analysis-pool__rain span:nth-child(2) {
-  left: 24%;
-  animation-delay: -0.75s;
-  animation-duration: 1.45s;
+.category-analysis-pool__rain-drop::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--rain-length);
+  border-radius: 50%;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--analysis-rain-color) 45%, transparent) 24%,
+    var(--analysis-rain-color) 78%,
+    var(--analysis-rain-highlight) 95%,
+    transparent
+  );
+  box-shadow: 0 0 1px color-mix(in srgb, var(--analysis-rain-highlight) 18%, transparent);
+  content: "";
+  transform: rotate(var(--rain-angle));
+  transform-origin: 50% 100%;
 }
 
-.category-analysis-pool__rain span:nth-child(3) {
-  left: 42%;
-  animation-delay: -0.45s;
-  animation-duration: 1.1s;
+.category-analysis-pool__rain[data-motion-paused="true"] .category-analysis-pool__rain-drop {
+  animation-play-state: paused;
 }
 
-.category-analysis-pool__rain span:nth-child(4) {
-  left: 61%;
-  animation-delay: -0.95s;
-  animation-duration: 1.35s;
-}
-
-.category-analysis-pool__rain span:nth-child(5) {
-  left: 78%;
-  animation-delay: -0.35s;
-  animation-duration: 1.2s;
-}
-
-.category-analysis-pool__rain span:nth-child(6) {
-  left: 92%;
-  animation-delay: -1.05s;
-  animation-duration: 1.5s;
-}
-
-@keyframes category-analysis-rain-drop {
-  0% {
-    opacity: 0;
-    transform: translateY(-0.5rem) rotate(24deg) scale(0.86);
+@keyframes category-analysis-rain-fall {
+  from {
+    transform: translate3d(0, 0, 0);
   }
 
-  12% {
-    opacity: 0.88;
+  to {
+    transform: translate3d(var(--rain-drift), 100%, 0);
+  }
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  .category-analysis-pool__rain {
+    display: none;
+    transition: none;
   }
 
-  84% {
-    opacity: 0.88;
-  }
-
-  100% {
-    opacity: 0;
-    transform: translateY(8rem) rotate(24deg) scale(0.94);
+  .category-analysis-pool__rain-drop {
+    animation: none;
   }
 }
 
@@ -3413,7 +3412,6 @@ textarea {
   }
 
   .sort-control-panel,
-  .category-analysis-pool__rain span,
   .category-analysis-pool__surface,
   .startup-scene__step-dot,
   .startup-scene__progress span,

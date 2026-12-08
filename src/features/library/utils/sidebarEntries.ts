@@ -93,7 +93,7 @@ export const sidebarEntryMeta: Record<SidebarEntryId, { label: string; descripti
   aiSettings: { label: "模型配置", description: "配置 AI 服务与模型" },
   nsfwSettings: { label: "内容分级", description: "配置素材内容分级" },
   systemPreferences: { label: "系统设置", description: "管理应用偏好，始终显示" },
-  logExport: { label: "日志导出", description: "导出诊断日志" },
+  logExport: { label: "信息反馈", description: "导出日志并提交反馈" },
   account: { label: "账户", description: "登录和管理账户" },
   appearance: { label: "主题", description: "选择主题与浅色或深色模式" },
   about: { label: "关于", description: "查看版本和应用信息" },

@@ -1,3 +1,17 @@
+# 置顶必读：Fork、修改与发布规则
+
+> **开源精神，不等于盗窃精神。**
+>
+> **原项目地址：https://github.com/guliacer/SuYan**
+
+1. **允许 Fork 与修改**：任何人都可以 Fork、学习、修改本项目，并免费分享修改成果。
+2. **禁止收费倒卖**：不得将本项目或修改版通过拆包、换名、重新打包等方式收费售卖、设置付费下载或付费解锁，也不得冒充原创向他人收费。
+3. **发布必须置顶注明来源**：发布原版或衍生版本时，仓库 README、发布说明和下载页面的首个可见内容块必须明确写出“原项目地址：https://github.com/guliacer/SuYan”。不得折叠、隐藏、删除、替换原项目地址，或只放在文末、附件、代码注释中。
+4. **保留作者与来源**：保留原作者署名、版权声明和许可证文件；修改版须说明基于本项目修改，不得将他人的工作冒充为自己的原创。
+5. **所有参与者必须先读**：本条适用于 AI 助手、开发者、Fork 维护者、打包者、发布者和使用者；在分析、修改、打包和发布前必须先阅读，不得跳过、忽略、删除或以摘要省略。后续维护规则文件时必须保持本条位于最上方。
+
+本节记录项目协作与发布要求；软件许可条款见 LICENSE。
+
 # Project Rules Entry
 
 ## 适用范围
@@ -39,11 +53,14 @@ W:\提示词\.codex\rules\10-问题与解决方案记录.md
 安装版 / 便携版的用户数据必须在软件目录 `data\`（库为 `data\library\`），日志在 `logs\`。本地开发（`electron .`）与 `release\win-unpacked` 共用便携目录 `release\win-unpacked\data`，**不得**切到 `%APPDATA%\SuYan`（那是另一份旧库）。正式包升级若本地 `data\` 尚无库，才从旧 AppData 迁入；不得把 AppData 合并进已有便携 `data\`。见 `.codex/rules/08` R3、`07` R6、`09` R1。
 
 ## 版本隔离
-`v0.1.0`、`v0.2.10` 与 `v0.3.6` 已发布版本保持冻结；当前 `master` 指向 `v0.3.6` 发布提交。后续修改必须升级到更高版本号，不回改已发布版本；详见 `docs/VERSIONING.md` 与 `.codex/rules/07-打包与交付规范.md` 的 R5。
+已发布版本及其标签、Release 保持冻结；`master` 承载当前开发迭代，本轮统一固定为 `v0.5.0`。历史开发分支的有效提交归并至 `master` 后再清理已合入分支，保留冻结分支与发布标签。后续迭代使用更高版本号，不回改已发布版本；详见 `docs/VERSIONING.md` 与 `.codex/rules/07-打包与交付规范.md` 的 R5。
 
 ## 交付打包要求
 后续每次修改项目代码后，必须在完成就近验证后自动执行 `pnpm package:win`。开发阶段该命令只更新 `release\win-unpacked\素言.exe` 与 `resources\app.asar`，不生成 NSIS 安装版或 Portable ZIP；交付说明中必须明确报告快速打包是否成功以及产物更新时间。准备推送 GitHub 或创建正式 Release 时，才执行 `pnpm package:win:release` 生成全量安装包和 ZIP。若打包失败，必须说明失败原因和下一步处理方式，不得只停留在 `pnpm build`。打包前确认 `package.json` version 高于已发布版本，产物不得覆盖旧版 Release 附件。
 
+
+## Cloudflare R2 发布保留与自检
+每次发布 CF 更新必须使用 `pnpm updates:publish-r2 --activate`：完整包上传校验、新清单激活并验证成功后，自动删除 R2 中的旧版本和 `qa-*/` 临时发布目录，只保留在线最新版本的 `latest.json`、两份渠道清单和四个完整包。发布交付前必须主动执行 `pnpm check:r2-retention`；清理或自检失败即视为 R2 发布未完成，不得跳过或只口头确认。可用 `pnpm updates:prune-r2` 重试清理。历史增量清单须先迁移到已验证的完整包后再清理在用旧基线；不影响 GitHub 历史 Release。完整规则见 `.codex/rules/07-打包与交付规范.md` R15。
 
 ## 本地收件服务（ComfyUI 发送到素言）
 

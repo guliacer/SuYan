@@ -207,7 +207,7 @@ export async function exportLogs(options: LogExportOptions = {}): Promise<LogExp
   const range = normalizeExportRange(options.range);
   const format = normalizeExportFormat(options.format);
   const purpose = normalizeExportPurpose(options.purpose);
-  const outputFormat = purpose === "feedback" ? "zip" : format;
+  const outputFormat = purpose === "feedback" || purpose === "github" ? "zip" : format;
   const logDir = getLogDir();
 
   const logFiles: string[] = [];
@@ -234,7 +234,7 @@ export async function exportLogs(options: LogExportOptions = {}): Promise<LogExp
     }
   }
 
-  if (logFiles.length === 0 && purpose !== "feedback") {
+  if (logFiles.length === 0 && purpose !== "feedback" && purpose !== "github") {
     return {
       exported: false,
       filePath: null,
@@ -265,7 +265,7 @@ export async function exportLogs(options: LogExportOptions = {}): Promise<LogExp
     nowMs: Date.now(),
   });
 
-  if (filteredEntries.length === 0 && purpose !== "feedback") {
+  if (filteredEntries.length === 0 && purpose !== "feedback" && purpose !== "github") {
     return {
       exported: false,
       filePath: null,
@@ -279,10 +279,10 @@ export async function exportLogs(options: LogExportOptions = {}): Promise<LogExp
   const exportedAt = new Date();
   const fileName = formatExportFileName(`日志-${minLevel}`, outputFormat, { date: exportedAt });
   const result =
-    purpose === "feedback"
+    purpose === "feedback" || purpose === "github"
       ? { canceled: false, filePath: path.join(app.getPath("temp"), fileName) }
       : await dialog.showSaveDialog({
-          title: "导出应用日志",
+          title: "保存信息反馈日志",
           defaultPath: fileName,
           filters:
             outputFormat === "zip"
@@ -306,7 +306,12 @@ export async function exportLogs(options: LogExportOptions = {}): Promise<LogExp
   if (outputFormat === "zip") {
     await writeZipInBackground(result.filePath, [
       { zipPath: formatExportFileName(`日志-${minLevel}`, "txt", { date: exportedAt }), text: exportBody },
-      { zipPath: "请先阅读.txt", text: "此压缩包由素言自动生成，仅包含按所选时间和级别筛选后的应用日志。\n请将本 ZIP 拖入 GitHub Issue 的附件区域。\n" },
+      {
+        zipPath: "请先阅读.txt",
+        text: purpose === "github"
+          ? "此压缩包由素言自动生成，仅包含按所选时间和级别筛选后的应用日志。\n请将本 ZIP 拖入 GitHub Issue 的附件区域。\n"
+          : "此压缩包由素言自动生成，仅包含按所选时间和级别筛选后的应用日志。\n请将本 ZIP 作为网页反馈的自动附件使用。\n",
+      },
     ]);
   } else {
     reportExportProgress(`正在保存 ${filteredEntries.length} 条日志…`);
@@ -319,7 +324,12 @@ export async function exportLogs(options: LogExportOptions = {}): Promise<LogExp
       minLevel,
       range,
     });
-
+  } else if (purpose === "github") {
+    logger.info("main", "log-export:github-ready", {
+      entryCount: filteredEntries.length,
+      minLevel,
+      range,
+    });
     shell.showItemInFolder(result.filePath);
     await shell.openExternal(
       normalizeExternalUrl(buildGithubFeedbackUrl(path.basename(result.filePath))),

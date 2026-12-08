@@ -72,6 +72,7 @@ import { useLibraryStore } from "../store/useLibraryStore";
 import { getCanvasWaitingDelay, pickCanvasWaitingMessage } from "../utils/canvasWaitingMessages";
 import {
   canvasAspectRatioOptions,
+  canvasAspectRatioGridRows,
   buildCanvasImageGenerationPayload,
   doubaoModelOptions,
   doubaoStyleOptions,
@@ -150,8 +151,7 @@ const formatOptions: Array<{ value: AiImageGenerationFormat; label: string }> = 
   { value: "jpeg", label: "JPEG" },
   { value: "webp", label: "WEBP" },
 ];
-const sizeModeOptions: Array<{ value: CanvasSizeMode; label: string }> = [
-  { value: "auto", label: "自动" },
+const sizeModeOptions: Array<{ value: Exclude<CanvasSizeMode, "auto">; label: string }> = [
   { value: "ratio", label: "按比例" },
   { value: "custom", label: "自定义宽高" },
 ];
@@ -2144,6 +2144,7 @@ function CanvasVideoSettingsContent({
   onDraftChange: (patch: Partial<CanvasDraftSettings>) => void;
 }) {
   const { t } = useLocale();
+  const videoAspectRatio = canvasDraft.aspectRatio === "5:4" ? "4:3" : canvasDraft.aspectRatio === "4:5" ? "3:4" : canvasDraft.aspectRatio;
   return (
     <section className="rounded-2xl border border-primary/25 bg-primary/5 p-4">
       <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-foreground">
@@ -2177,10 +2178,10 @@ function CanvasVideoSettingsContent({
           {t("画幅")}
           <select
             className="h-9 rounded-lg border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-primary"
-            value={canvasDraft.aspectRatio}
+            value={videoAspectRatio}
             onChange={(event) => onDraftChange({ aspectRatio: event.target.value as CanvasAspectRatio })}
           >
-            {canvasAspectRatioOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+            {canvasAspectRatioOptions.filter((option) => option.value !== "5:4" && option.value !== "4:5").map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select>
         </label>
       </div>
@@ -2192,6 +2193,42 @@ function CanvasVideoSettingsContent({
 function CanvasSizePanel({ canvasDraft, onDraftChange }: CanvasSizePanelProps) {
   const { t } = useLocale();
   const resolvedSizeLabel = getCanvasGenerationSizeLabel(resolveCanvasGenerationSize(canvasDraft));
+  const isCustomSize = canvasDraft.sizeMode === "custom";
+
+  function renderRatioButton(value: CanvasAspectRatio | "auto") {
+    const isAuto = value === "auto";
+    const active = isAuto
+      ? canvasDraft.sizeMode === "auto"
+      : canvasDraft.sizeMode === "ratio" && canvasDraft.aspectRatio === value;
+    const label = isAuto ? t("自动") : value;
+    const activeClass = active
+      ? "border-primary bg-primary/10 text-primary"
+      : "border-border bg-background text-muted hover:border-primary/45 hover:text-foreground";
+    const isPanoramic = value === "21:9";
+
+    return (
+      <button
+        aria-pressed={active}
+        className={
+          "flex min-w-0 items-center justify-center rounded-xl border px-1.5 text-xs transition " +
+          (isPanoramic ? "col-span-5 min-h-11 flex-row gap-2 " : "min-h-14 flex-col gap-1.5 py-2 ") +
+          activeClass
+        }
+        key={value}
+        onClick={() => onDraftChange(isAuto ? { sizeMode: "auto" } : { sizeMode: "ratio", aspectRatio: value })}
+        type="button"
+      >
+        <span className="flex h-5 items-center justify-center" aria-hidden="true">
+          {isAuto ? (
+            <span className="rounded border border-current px-1 py-px text-[8px] font-semibold tracking-wide">AUTO</span>
+          ) : (
+            <span className={"block border " + (active ? "border-primary" : "border-muted") + " " + getAspectIconClass(value)} />
+          )}
+        </span>
+        <span>{label}</span>
+      </button>
+    );
+  }
 
   return (
     <section aria-labelledby="canvas-size-heading">
@@ -2204,67 +2241,62 @@ function CanvasSizePanel({ canvasDraft, onDraftChange }: CanvasSizePanelProps) {
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-1 rounded-xl bg-background p-1">
-        {sizeModeOptions.map((option) => (
-          <button
-            className={`min-h-8 rounded-lg px-2 text-xs font-medium transition ${canvasDraft.sizeMode === option.value ? "bg-panel text-foreground shadow-sm" : "text-muted hover:text-foreground"}`}
-            key={option.value}
-            onClick={() => onDraftChange({ sizeMode: option.value })}
-            type="button"
-          >
-            {t(option.label)}
-          </button>
-        ))}
+      <div className="grid grid-cols-2 gap-1 rounded-xl bg-background p-1">
+        {sizeModeOptions.map((option) => {
+          const active = option.value === "custom" ? isCustomSize : !isCustomSize;
+          return (
+            <button
+              className={"min-h-8 rounded-lg px-2 text-xs font-medium transition " + (active ? "bg-panel text-foreground shadow-sm" : "text-muted hover:text-foreground")}
+              key={option.value}
+              onClick={() => onDraftChange({ sizeMode: option.value })}
+              type="button"
+            >
+              {t(option.label)}
+            </button>
+          );
+        })}
       </div>
 
-      {canvasDraft.sizeMode !== "auto" ? (
+      {!isCustomSize ? (
         <>
           {canvasDraft.sizeMode === "ratio" ? (
-            <>
-              <div className="mt-4">
-                <p className="mb-2 text-xs font-medium text-muted">{t("基准分辨率")}</p>
-                <div className="grid grid-cols-4 gap-2">
-                  {baseResolutionOptions.map((option) => (
-                    <ResolutionButton
-                      active={canvasDraft.baseResolution === option.value}
-                      key={option.value}
-                      label={t(option.label)}
-                      onClick={() => onDraftChange({ baseResolution: option.value })}
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-4">
-                <p className="mb-2 text-xs font-medium text-muted">{t("图像比例")}</p>
-                <div className="grid grid-cols-4 gap-2">
-                  {canvasAspectRatioOptions.map((option) => (
-                    <button
-                      aria-pressed={canvasDraft.aspectRatio === option.value}
-                      className={`flex min-h-14 flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-xs transition ${canvasDraft.aspectRatio === option.value ? "border-primary bg-primary/10 text-primary" : "border-border bg-background text-muted hover:border-primary/45 hover:text-foreground"}`}
-                      key={option.value}
-                      onClick={() => onDraftChange({ aspectRatio: option.value })}
-                      type="button"
-                    >
-                      <span className={`block border ${canvasDraft.aspectRatio === option.value ? "border-primary" : "border-muted"} ${getAspectIconClass(option.value)}`} aria-hidden="true" />
-                      <span>{t(option.label)}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
-          ) : (
             <div className="mt-4">
-              <p className="mb-2 text-xs font-medium text-muted">{t("自定义宽高")}</p>
-              <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
-                <DimensionInput label={t("宽度")} value={canvasDraft.customWidth} onChange={(customWidth) => onDraftChange({ customWidth })} />
-                <span className="pb-2.5 text-xs text-muted">×</span>
-                <DimensionInput label={t("高度")} value={canvasDraft.customHeight} onChange={(customHeight) => onDraftChange({ customHeight })} />
+              <p className="mb-2 text-xs font-medium text-muted">{t("基准分辨率")}</p>
+              <div className="grid grid-cols-4 gap-2">
+                {baseResolutionOptions.map((option) => (
+                  <ResolutionButton
+                    active={canvasDraft.baseResolution === option.value}
+                    key={option.value}
+                    label={t(option.label)}
+                    onClick={() => onDraftChange({ baseResolution: option.value })}
+                  />
+                ))}
               </div>
             </div>
-          )}
+          ) : null}
+
+          <div className="mt-4">
+            <p className="mb-2 text-xs font-medium text-muted">{t("图像比例")}</p>
+            <div className="grid grid-cols-5 gap-2">
+              {canvasAspectRatioGridRows.map((row) => (
+                <div className="col-span-5 grid grid-cols-5 gap-2" key={row[0]}>
+                  {row.map(renderRatioButton)}
+                </div>
+              ))}
+              <div className="col-span-5 grid grid-cols-5 gap-2">{renderRatioButton("21:9")}</div>
+            </div>
+          </div>
         </>
-      ) : null}
+      ) : (
+        <div className="mt-4">
+          <p className="mb-2 text-xs font-medium text-muted">{t("自定义宽高")}</p>
+          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2">
+            <DimensionInput label={t("宽度")} value={canvasDraft.customWidth} onChange={(customWidth) => onDraftChange({ customWidth })} />
+            <span className="pb-2.5 text-xs text-muted">×</span>
+            <DimensionInput label={t("高度")} value={canvasDraft.customHeight} onChange={(customHeight) => onDraftChange({ customHeight })} />
+          </div>
+        </div>
+      )}
     </section>
   );
 }
@@ -2376,8 +2408,9 @@ function DimensionInput({ label, value, onChange }: { label: string; value: numb
 
 function getAspectIconClass(aspectRatio: CanvasAspectRatio): string {
   if (aspectRatio === "1:1") return "size-4 rounded-sm";
-  if (aspectRatio === "2:3" || aspectRatio === "9:16" || aspectRatio === "3:4") return "h-5 w-3 rounded-sm";
+  if (aspectRatio === "2:3" || aspectRatio === "9:16" || aspectRatio === "3:4" || aspectRatio === "4:5") return "h-5 w-3 rounded-sm";
   if (aspectRatio === "21:9") return "h-2.5 w-6 rounded-sm";
+  if (aspectRatio === "5:4") return "h-[14px] w-[18px] rounded-sm";
   return "h-3 w-5 rounded-sm";
 }
 

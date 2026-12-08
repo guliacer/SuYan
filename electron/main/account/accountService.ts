@@ -1,4 +1,7 @@
 import type {
+  AccountCenterSnapshot,
+  AccountOperationError,
+  AccountSubject,
   AccountExternalProviderId,
   AccountLoginProviderId,
   AccountLoginMethod,
@@ -24,7 +27,7 @@ import {
   ACCOUNT_ERROR_CODES,
   ACCOUNT_EXTERNAL_PROVIDER_IDS,
 } from "../../../src/features/account/types/account";
-import { AccountError } from "./errors";
+import { AccountError, IgnoredOAuthCallbackError } from "./errors";
 import { logger } from "../appLogger";
 import { decryptAccountTokenPayload, encryptAccountTokenPayload } from "./accountCrypto";
 import { createEmptyAccountFile, readAccountFile, writeAccountFile } from "./accountStore";
@@ -49,6 +52,7 @@ import {
   isGuliIdentityConfigured,
   refreshGuliSession,
   fetchGuliAccountUser,
+  readGuliLinkedAccount,
   linkGuliIdentity,
   unlinkGuliIdentity,
   revokeGuliSession,
@@ -56,9 +60,14 @@ import {
   uploadGuliAccountAvatar,
   deleteGuliAccountAvatar,
   requestGuliBackupKey,
+  fetchGuliAccountSecurity,
+  fetchGuliAccountApplications,
+  getGuliAccountSubject,
+  isPermanentGuliFailure,
+  validateGuliManageUrl,
 } from "./oauth/guliIdentityClient";
 import { isAccountErrorCode } from "./errors";
-import { BrowserWindow, type OpenDialogOptions } from "electron";
+import { BrowserWindow, shell, type OpenDialogOptions } from "electron";
 import { dialog } from "../app/fileDialogs";
 import { ipcChannels } from "../../shared/ipcChannels";
 import {
@@ -84,6 +93,11 @@ let accountSessionVersion = 0;
 /** Changes only on restoration, account replacement or logout, not token/profile updates. */
 let accountIdentityVersion = 0;
 let oauthCallbackVersion = 0;
+let lastSessionError: AccountOperationError | null = null;
+const ACCOUNT_CENTER_THROTTLE_MS = 30_000;
+let accountCenterCache: { identityVersion: number; attemptedAt: number; snapshot: AccountCenterSnapshot; manageUrl: string | null } | null = null;
+let accountCenterInFlight: { identityVersion: number; promise: Promise<AccountCenterSnapshot> } | null = null;
+let accountCenterFailure: { identityVersion: number; attemptedAt: number; error: AccountOperationError } | null = null;
 let localRefreshInFlight: { identityVersion: number; promise: Promise<void> } | null = null;
 /** Keep a rotated credential in main-process memory until its encrypted write succeeds. */
 let pendingTokenPersistence: { identityVersion: number; payload: AccountTokenPayload; user: AccountUser } | null = null;
@@ -101,6 +115,8 @@ const OAUTH_CONFIRMATION_TTL_MS = 10 * 60 * 1000;
 export function getAccountStatus(): AccountPublicStatus {
   const status = currentUser ? "authenticated" : "unauthenticated";
   return {
+    identityVersion: accountIdentityVersion,
+    ...(lastSessionError ? { error: lastSessionError } : {}),
     status,
     user: currentUser,
     provider: currentProvider,
@@ -116,15 +132,168 @@ export function getCurrentUser(): AccountUser | null {
   return currentUser;
 }
 
+/** Main-process-only guard shared by account requests and account-encrypted backups. */
+export function captureAccountIdentity() {
+  const uid = currentUser?.uid;
+  const provider = currentProvider;
+  const identityVersion = accountIdentityVersion;
+  if (!uid) throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录，请重新登录。");
+  const isCurrent = () => identityVersion === accountIdentityVersion && currentUser?.uid === uid && currentProvider === provider;
+  const assertCurrent = () => { if (!isCurrent()) throw new StaleTokenRefreshError(); };
+  return { uid, identityVersion, isCurrent, assertCurrent };
+}
+
+type CurrentGuliCredential = {
+  user: AccountUser;
+  accessToken: string;
+  subject: AccountSubject;
+  guard: ReturnType<typeof captureAccountIdentity>;
+};
+
+async function withCurrentGuliAccount<T>(request: (credential: CurrentGuliCredential) => Promise<T>, guard = captureAccountIdentity()): Promise<T> {
+  guard.assertCurrent();
+  requireCurrentGuliAccount();
+  try {
+    if (tokenManager.isExpired() || localRefreshInFlight?.identityVersion === guard.identityVersion
+        || pendingTokenPersistence?.identityVersion === guard.identityVersion) await refreshLocalSession();
+    guard.assertCurrent();
+    const user = requireCurrentGuliAccount();
+    const payload = tokenManager.getPayload();
+    if (!payload) throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录，请重新登录。");
+    const execute = () => {
+      guard.assertCurrent();
+      const activeUser = requireCurrentGuliAccount();
+      const activePayload = tokenManager.getPayload();
+      if (!activePayload) throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录，请重新登录。");
+      return request({ user: activeUser, accessToken: activePayload.accessToken, subject: getGuliAccountSubject(activeUser), guard });
+    };
+    let result: T;
+    try {
+      result = await request({ user, accessToken: payload.accessToken, subject: getGuliAccountSubject(user), guard });
+    } catch (error) {
+      guard.assertCurrent();
+      if (!(error instanceof AccountError) || error.code !== ACCOUNT_ERROR_CODES.TOKEN_EXPIRED) throw error;
+      // One resource 401 may mean an expired access token. Reuse a concurrent
+      // rotation, and do not rotate again for a delayed response to an old token.
+      if (tokenManager.getPayload()?.accessToken === payload.accessToken) {
+        await refreshLocalSession(true);
+      } else if (tokenManager.isExpired() || localRefreshInFlight?.identityVersion === guard.identityVersion
+          || pendingTokenPersistence?.identityVersion === guard.identityVersion) {
+        await refreshLocalSession();
+      }
+      guard.assertCurrent();
+      result = await execute();
+    }
+    guard.assertCurrent();
+    return result;
+  } catch (error) {
+    return failCurrentGuliRequest(error, guard);
+  }
+}
+
+async function failCurrentGuliRequest(error: unknown, guard: ReturnType<typeof captureAccountIdentity>): Promise<never> {
+  if (!guard.isCurrent()) {
+    if (!currentUser && lastSessionError && accountIdentityVersion === guard.identityVersion + 1) {
+      throw new AccountError(ACCOUNT_ERROR_CODES.REAUTHENTICATION_REQUIRED, lastSessionError.message);
+    }
+    throw new StaleTokenRefreshError();
+  }
+  if (isPermanentGuliFailure(error)) {
+    const failure = { code: ACCOUNT_ERROR_CODES.REAUTHENTICATION_REQUIRED, message: "登录已失效，请重新登录。" };
+    await clearLocalSession(failure);
+    throw new AccountError(failure.code, failure.message);
+  }
+  throw error;
+}
+
+function publicAccountError(error: unknown): AccountOperationError {
+  if (error instanceof AccountError) return { code: error.code, message: error.message };
+  return { code: ACCOUNT_ERROR_CODES.NETWORK_ERROR, message: "账户状态暂时无法读取，请稍后重试。" };
+}
+
+/** Read-only requests are coalesced; focus does not rotate a still-valid refresh token. */
+export function readAccountCenter(force = false): Promise<AccountCenterSnapshot> {
+  const guard = captureAccountIdentity();
+  requireCurrentGuliAccount();
+  if (accountCenterInFlight?.identityVersion === guard.identityVersion) return accountCenterInFlight.promise;
+  if (!force && accountCenterFailure?.identityVersion === guard.identityVersion
+      && Date.now() - accountCenterFailure.attemptedAt < ACCOUNT_CENTER_THROTTLE_MS) {
+    return Promise.reject(new AccountError(isAccountErrorCode(accountCenterFailure.error.code) ? accountCenterFailure.error.code : ACCOUNT_ERROR_CODES.NETWORK_ERROR, accountCenterFailure.error.message));
+  }
+  if (!force && accountCenterCache?.identityVersion === guard.identityVersion
+      && Date.now() - accountCenterCache.attemptedAt < ACCOUNT_CENTER_THROTTLE_MS) return Promise.resolve(accountCenterCache.snapshot);
+  const promise = withCurrentGuliAccount(async ({ user, accessToken, subject }) => {
+    const [securityResult, applicationsResult, profileResult] = await Promise.allSettled([
+      fetchGuliAccountSecurity(accessToken, subject), fetchGuliAccountApplications(accessToken),
+      fetchGuliAccountUser(accessToken, user, guard.assertCurrent),
+    ]);
+    guard.assertCurrent();
+    for (const result of [securityResult, applicationsResult, profileResult]) {
+      if (result.status === "rejected" && isPermanentGuliFailure(result.reason)) throw result.reason;
+    }
+    const security = securityResult.status === "fulfilled" ? securityResult.value : null;
+    const snapshot: AccountCenterSnapshot = {
+      identity: subject, userUid: user.uid, identityVersion: guard.identityVersion, checkedAt: new Date().toISOString(),
+      security: security ? { email: security.email, emailVerified: security.emailVerified, passwordSet: security.passwordSet,
+        displayName: security.displayName, loginMethods: security.loginMethods, availableProviders: security.availableProviders } : null,
+      applications: applicationsResult.status === "fulfilled" ? applicationsResult.value : null,
+      securityError: securityResult.status === "rejected" ? publicAccountError(securityResult.reason) : null,
+      applicationsError: applicationsResult.status === "rejected" ? publicAccountError(applicationsResult.reason) : null,
+      profileError: profileResult.status === "rejected" ? publicAccountError(profileResult.reason) : null,
+    };
+    const profile = profileResult.status === "fulfilled" ? profileResult.value : user;
+    if (profile.uid !== user.uid) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "账户资料与原登录身份不一致，请重新登录。");
+    const updatedUser = security ? { ...profile, email: security.email ?? undefined,
+      username: security.displayName || profile.username } : profile;
+    if (JSON.stringify(updatedUser) !== JSON.stringify(currentUser)) {
+      guard.assertCurrent();
+      await persistCurrentUser(updatedUser, accountSessionVersion, guard.identityVersion);
+    }
+    guard.assertCurrent();
+    accountCenterFailure = null;
+    accountCenterCache = { identityVersion: guard.identityVersion, attemptedAt: Date.now(), snapshot, manageUrl: security?.manageUrl ?? null };
+    return snapshot;
+  }, guard).catch((error: unknown) => {
+    if (guard.isCurrent()) accountCenterFailure = { identityVersion: guard.identityVersion, attemptedAt: Date.now(), error: publicAccountError(error) };
+    throw error;
+  }).finally(() => { if (accountCenterInFlight?.promise === promise) accountCenterInFlight = null; });
+  accountCenterInFlight = { identityVersion: guard.identityVersion, promise };
+  return promise;
+}
+
+export async function openAccountManagement(): Promise<{ opened: true; identityVersion: number }> {
+  const guard = captureAccountIdentity();
+  await readAccountCenter();
+  guard.assertCurrent();
+  const cached = accountCenterCache;
+  if (cached?.identityVersion !== guard.identityVersion || !cached.manageUrl) {
+    const failure = cached?.snapshot.securityError;
+    throw new AccountError(isAccountErrorCode(failure?.code) ? failure.code : ACCOUNT_ERROR_CODES.MANAGEMENT_URL_INVALID,
+      failure?.message ?? "请先刷新账户安全状态，再打开统一账户中心。");
+  }
+  const url = validateGuliManageUrl(cached.manageUrl);
+  guard.assertCurrent();
+  try { await shell.openExternal(url); } catch {
+    guard.assertCurrent();
+    throw new AccountError(ACCOUNT_ERROR_CODES.PROVIDER_UNAVAILABLE, "系统浏览器未能打开，请稍后重试。");
+  }
+  guard.assertCurrent();
+  // Allow one immediate read on the next focus/visibility event, then resume normal throttling.
+  cached.attemptedAt = 0;
+  return { opened: true, identityVersion: guard.identityVersion };
+}
+
 /** Main-process-only Gallery credential. Never expose this through preload/IPC. */
 export async function getCurrentGalleryAccessToken(): Promise<{
   accessToken: string;
   userUid: string;
   isCurrent: () => boolean;
 }> {
+  const guard = captureAccountIdentity();
   const expectedUid = requireCurrentGuliAccount().uid;
   if (tokenManager.isExpired() || localRefreshInFlight?.identityVersion === accountIdentityVersion
       || pendingTokenPersistence?.identityVersion === accountIdentityVersion) await refreshLocalSession();
+  guard.assertCurrent();
   const payload = tokenManager.getPayload();
   if (currentUser?.uid !== expectedUid || currentProvider !== GULI_IDENTITY_PROVIDER || !payload || tokenManager.isExpired()) {
     throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "请先登录账号后投稿。");
@@ -155,31 +324,27 @@ export function getAuthorInfo(): AuthorInfo | null {
 }
 
 export async function getAccountBackupKey(expectedUid: string, keyId?: string) {
-  const requireSame = () => {
-    const user = requireCurrentGuliAccount();
-    if (user.uid !== expectedUid) throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "此备份仅允许导出时的同一账户导入，请切换账户。");
-  };
-  requireSame();
-  if (tokenManager.isExpired() || localRefreshInFlight?.identityVersion === accountIdentityVersion
-      || pendingTokenPersistence?.identityVersion === accountIdentityVersion) await refreshLocalSession();
-  requireSame();
-  const version = accountSessionVersion;
-  const result = await requestGuliBackupKey(tokenManager.getPayload()!.accessToken, keyId);
+  const guard = captureAccountIdentity();
+  if (guard.uid !== expectedUid) throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "此备份仅允许导出时的同一账户导入，请切换账户。");
+  let material: Awaited<ReturnType<typeof requestGuliBackupKey>> | null = null;
   try {
-    requireSame();
-    if (version !== accountSessionVersion || result.uid !== expectedUid) {
-      throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "账户身份已变化，请重新验证备份。");
-    }
-    return result;
+    return await withCurrentGuliAccount(async ({ accessToken }) => {
+      material = await requestGuliBackupKey(accessToken, keyId);
+      guard.assertCurrent();
+      if (material.uid !== expectedUid) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "账户身份与备份所有者不一致，请重新登录。");
+      return material;
+    }, guard);
   } catch (error) {
-    result.key.fill(0);
+    (material as Awaited<ReturnType<typeof requestGuliBackupKey>> | null)?.key.fill(0);
     throw error;
   }
 }
 
 /** 应用启动时恢复登录态（方案 §十一）：读取 account.json → 解密 token → 必要时刷新。 */
 export async function initializeAccount(): Promise<AccountPublicStatus> {
+  const restoreVersion = accountIdentityVersion;
   const file = await readAccountFile();
+  if (restoreVersion !== accountIdentityVersion) throw new StaleTokenRefreshError();
   lastLoginMethod = file?.lastLoginMethod
     ?? (file?.user ? file.loginProvider ?? (file.provider === "email" ? "email" : null) : null);
 
@@ -224,7 +389,10 @@ export async function initializeAccount(): Promise<AccountPublicStatus> {
     // 有配置统一账号中心时，用 /auth/me 校验服务端会话并获取最新资料。
     // 网络暂时不可用不应阻塞本地素材库；只有明确的 token 失效才进入 refresh。
     try {
+      const guard = captureAccountIdentity();
       const remoteUser = await fetchCurrentUser(payload.accessToken);
+      guard.assertCurrent();
+      if (remoteUser.uid !== guard.uid) throw new StaleTokenRefreshError();
       currentUser = remoteUser;
       const version = accountSessionVersion;
       await enqueueAccountWrite(async () => {
@@ -282,8 +450,9 @@ export async function loginWithEmail(input: unknown): Promise<AccountPublicStatu
     return getAccountStatus();
   }
 
+  const identityVersion = accountIdentityVersion;
   const session = await loginAccount(normalized);
-  await persistSession(session, "email", "email", { successfulLoginMethod: "email" });
+  await persistSession(session, "email", "email", { successfulLoginMethod: "email", expectedIdentityVersion: identityVersion });
   logger.info("account", "login-succeeded", { uid: session.user.uid, provider: "email" });
   return getAccountStatus();
 }
@@ -297,13 +466,15 @@ export async function registerWithEmail(
     throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "两次输入的密码不一致。");
   }
 
+  const identityVersion = accountIdentityVersion;
   const result = await registerAccount(normalized);
+  if (identityVersion !== accountIdentityVersion) throw new StaleTokenRefreshError();
   if ("verificationRequired" in result) {
     logger.info("account", "registration-pending-email-verification", { provider: "email" });
     return result;
   }
 
-  await persistSession(result, "email", "email", { successfulLoginMethod: "email" });
+  await persistSession(result, "email", "email", { successfulLoginMethod: "email", expectedIdentityVersion: identityVersion });
   logger.info("account", "register-succeeded", { uid: result.user.uid, provider: "email" });
   return getAccountStatus();
 }
@@ -314,111 +485,78 @@ export async function logoutAccount(): Promise<AccountPublicStatus> {
   oauthCancelLogin();
   const wasLoggedIn = currentUser !== null;
   const payload = tokenManager.getPayload();
-
-  // 先尽力吊销服务端 refresh token，再清理本地状态。即便网络失败，
-  // 本机也必须完成退出，避免用户被“卡”在当前账号。
-  if (wasLoggedIn && payload && currentProvider === GULI_IDENTITY_PROVIDER) {
+  const provider = currentProvider;
+  // Invalidate local async work immediately. Remote revocation of A must never clear a later B session.
+  await clearLocalSession();
+  if (wasLoggedIn && payload) {
     try {
-      await revokeGuliSession(payload.refreshToken);
-    } catch (error) {
-      logger.warn("account", "logout:identity-revoke-failed", {
-        code: error instanceof Error && "code" in error ? String((error as { code?: unknown }).code) : undefined,
-      });
-    }
-  } else if (wasLoggedIn && payload && getAccountApiBaseUrl()) {
-    try {
-      await logoutAccountSession(payload.accessToken, payload.refreshToken);
+      if (provider === GULI_IDENTITY_PROVIDER) await revokeGuliSession(payload.refreshToken);
+      else if (getAccountApiBaseUrl()) await logoutAccountSession(payload.accessToken, payload.refreshToken);
     } catch (error) {
       logger.warn("account", "logout:remote-revoke-failed", {
-        code: error instanceof Error && "code" in error ? String((error as { code?: unknown }).code) : undefined,
+        code: error instanceof Error && "code" in error ? String(error.code) : undefined,
       });
     }
-  }
-
-  await clearLocalSession();
-
-  if (wasLoggedIn) {
     logger.info("account", "logout", { reason: "user-initiated" });
   }
-
   return getAccountStatus();
 }
 
 /** 手动刷新（AccountRefresh IPC）：未登录报 ACCOUNT_NOT_LOGGED_IN；刷新失败清除登录态。 */
 export async function refreshAccountSessionForced(): Promise<AccountPublicStatus> {
-  if (!currentUser) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录，无法刷新登录状态。");
+  const guard = captureAccountIdentity();
+  if (currentProvider === GULI_IDENTITY_PROVIDER) {
+    await readAccountCenter(true);
+  } else {
+    await refreshLocalSession();
+    guard.assertCurrent();
+    await refreshCurrentUserProfile();
   }
-
-  await refreshLocalSession();
-  await refreshCurrentUserProfile();
+  guard.assertCurrent();
   return getAccountStatus();
 }
 
-export async function updateCurrentAccountProfile(
-  input: AccountProfileUpdateInput,
-): Promise<AccountPublicStatus> {
-  const current = requireCurrentGuliAccount();
-  const version = accountSessionVersion;
+export async function updateCurrentAccountProfile(input: AccountProfileUpdateInput): Promise<AccountPublicStatus> {
   const displayName = normalizeProfileDisplayName(input?.displayName);
-  const payload = tokenManager.getPayload();
-  if (!payload) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录。");
-  }
-
-  const updated = await updateGuliAccountProfile(payload.accessToken, displayName);
-  if (version !== accountSessionVersion || currentUser?.uid !== current.uid) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前账户已变化，请重新保存资料。");
-  }
-  const user = await fetchGuliAccountUser(payload.accessToken, {
-    ...updated,
-    identities: updated.identities ?? current.identities,
+  await withCurrentGuliAccount(async ({ user, accessToken, guard }) => {
+    const updated = await updateGuliAccountProfile(accessToken, displayName);
+    guard.assertCurrent();
+    if (updated.uid !== user.uid) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "账户资料与原登录身份不一致，请重新登录。");
+    const refreshed = await fetchGuliAccountUser(accessToken, { ...updated, identities: updated.identities ?? user.identities }, guard.assertCurrent);
+    guard.assertCurrent();
+    await persistCurrentUser(refreshed, accountSessionVersion, guard.identityVersion);
   });
-  await persistCurrentUser(user, version);
+  accountCenterCache = null;
   return getAccountStatus();
 }
 
 export async function chooseCurrentAccountAvatar(): Promise<AccountPublicStatus | null> {
-  const current = requireCurrentGuliAccount();
-  const version = accountSessionVersion;
+  const guard = captureAccountIdentity();
+  requireCurrentGuliAccount();
   const selected = await chooseAvatarFile();
-  if (!selected) {
-    return null;
-  }
-  if (version !== accountSessionVersion) throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前账户已变化，请重新选择头像。");
-  const payload = tokenManager.getPayload();
-  if (!payload) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录。");
-  }
-
-  await uploadGuliAccountAvatar(payload.accessToken, selected.bytes, selected.contentType);
-  if (version !== accountSessionVersion) throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前账户已变化，请刷新资料。");
-  // The avatar endpoint may be eventually consistent. Cache the bytes we just
-  // uploaded first, so the UI and local account remain correct even if an
-  // immediate profile refresh still returns the previous remote avatar.
-  const cachedUrl = await cacheAccountAvatar(current.uid, selected.bytes, selected.contentType);
-  if (!cachedUrl) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.NETWORK_ERROR, "头像已上传，但本地头像缓存失败，请重试。");
-  }
-  const user = {
-    ...current,
-    avatarUrl: cachedUrl,
-  };
-  await persistCurrentUser(user, version);
+  guard.assertCurrent();
+  if (!selected) return null;
+  await withCurrentGuliAccount(async ({ user, accessToken }) => {
+    await uploadGuliAccountAvatar(accessToken, selected.bytes, selected.contentType);
+    guard.assertCurrent();
+    const cachedUrl = await cacheAccountAvatar(user.uid, selected.bytes, selected.contentType);
+    guard.assertCurrent();
+    if (!cachedUrl) throw new AccountError(ACCOUNT_ERROR_CODES.NETWORK_ERROR, "头像已上传，但本地头像缓存失败，请重试。");
+    await persistCurrentUser({ ...currentUser!, avatarUrl: cachedUrl }, accountSessionVersion, guard.identityVersion);
+  }, guard);
   return getAccountStatus();
 }
 
 export async function removeCurrentAccountAvatar(): Promise<AccountPublicStatus> {
-  const current = requireCurrentGuliAccount();
-  const payload = tokenManager.getPayload();
-  if (!payload) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录。");
-  }
-
-  await deleteGuliAccountAvatar(payload.accessToken);
-  await removeAccountAvatar(current.uid);
-  const user = await fetchGuliAccountUser(payload.accessToken, current);
-  await persistCurrentUser(user);
+  await withCurrentGuliAccount(async ({ user, accessToken, guard }) => {
+    await deleteGuliAccountAvatar(accessToken);
+    guard.assertCurrent();
+    await removeAccountAvatar(user.uid);
+    guard.assertCurrent();
+    const updated = await fetchGuliAccountUser(accessToken, user, guard.assertCurrent);
+    guard.assertCurrent();
+    await persistCurrentUser(updated, accountSessionVersion, guard.identityVersion);
+  });
   return getAccountStatus();
 }
 
@@ -431,7 +569,9 @@ export async function choosePendingOAuthAvatar(): Promise<{
   if (!pending) {
     throw new AccountError(ACCOUNT_ERROR_CODES.OAUTH_STATE_INVALID, "没有待确认的登录请求。");
   }
+  const identityVersion = accountIdentityVersion;
   const selected = await chooseAvatarFile();
+  if (pending !== pendingOAuthConfirmation || identityVersion !== accountIdentityVersion) throw new StaleTokenRefreshError();
   if (!selected) {
     return { selected: false };
   }
@@ -455,12 +595,20 @@ export async function startOAuthLogin(
   }
   if (normalized.mode === "device") {
     if (normalized.provider !== "email") throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "请从设备验证码登录入口发起授权。");
-    const version = accountSessionVersion;
-    return startDeviceLogin((session) => {
-      if (version !== accountSessionVersion) return;
-      void completeOAuthLogin(session, GULI_IDENTITY_PROVIDER, session.loginProvider ?? "email", "device")
-        .catch(broadcastAccountError);
-    }, (error) => { if (version === accountSessionVersion) broadcastAccountStatus(error); });
+    const version = accountIdentityVersion;
+    const callbackVersion = oauthCallbackVersion;
+    return startDeviceLogin((session, assertFlowCurrent) => {
+      const assertCurrent = () => {
+        if (version !== accountIdentityVersion || callbackVersion !== oauthCallbackVersion) throw new IgnoredOAuthCallbackError();
+        assertFlowCurrent();
+      };
+      if (version !== accountIdentityVersion || callbackVersion !== oauthCallbackVersion) return;
+      void completeOAuthLogin(session, GULI_IDENTITY_PROVIDER, session.loginProvider ?? "email", "device", assertCurrent)
+        .catch((error: unknown) => {
+          if (version === accountIdentityVersion && callbackVersion === oauthCallbackVersion
+              && !(error instanceof IgnoredOAuthCallbackError) && !(error instanceof StaleTokenRefreshError)) broadcastAccountError(error);
+        });
+    }, (error) => { if (version === accountIdentityVersion && callbackVersion === oauthCallbackVersion) broadcastAccountStatus(error); });
   }
   return oauthStartLogin(
     normalized.provider,
@@ -501,23 +649,29 @@ export async function startOAuthLink(
   }
 
   const uid = currentUser.uid;
-  const version = accountSessionVersion;
+  const guard = captureAccountIdentity();
   const provider = normalized.provider as AccountExternalProviderId;
   if (currentUser.identities?.some((identity) => identity.provider === provider)) {
     throw new AccountError(ACCOUNT_ERROR_CODES.ALREADY_LINKED, "该登录方式已经关联，请先刷新账户资料。");
   }
-  return startBrowserLink(provider, uid, () => {
-    const payload = tokenManager.getPayload();
-    if (version !== accountSessionVersion || currentUser?.uid !== uid || !payload) {
-      throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前账户已变化，请重新登录后关联。");
-    }
-    return payload.accessToken;
-  }, async (user) => {
-    if (version !== accountSessionVersion || currentUser?.uid !== uid) return;
-    // Binding was explicitly confirmed in the browser. Keep the existing profile.
-    await persistCurrentUser({ ...currentUser, identities: user.identities }, version);
-    broadcastAccountStatus();
-  }, (error) => { if (version === accountSessionVersion) broadcastAccountStatus(error); });
+  return withCurrentGuliAccount(() => startBrowserLink(provider, uid,
+    () => withCurrentGuliAccount(async ({ accessToken }) => accessToken, guard),
+    async (user) => {
+      guard.assertCurrent();
+      if (user.uid !== uid) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "绑定结果与原登录身份不一致，请重新登录。");
+      // Binding was explicitly confirmed in the browser. Keep the existing profile.
+      await persistCurrentUser({ ...requireCurrentGuliAccount(), identities: user.identities }, accountSessionVersion, guard.identityVersion);
+      guard.assertCurrent();
+      accountCenterCache = null;
+      broadcastAccountStatus();
+    },
+    (error) => {
+      void failCurrentGuliRequest(error, guard).catch((failure: unknown) => {
+        if (guard.isCurrent()) broadcastAccountError(failure);
+      });
+    }, () => withCurrentGuliAccount(({ accessToken }) => readGuliLinkedAccount(accessToken), guard)), guard);
+
+
 }
 
 /** 解绑前由服务端再次校验当前身份；本地不会自行删除服务端身份关系。 */
@@ -542,16 +696,14 @@ export async function unlinkOAuthIdentity(
     );
   }
 
-  const payload = tokenManager.getPayload();
-  let updatedUser = await unlinkGuliIdentity(
-    payload!.accessToken,
-    provider as Exclude<AccountLoginProviderId, "email">,
-  );
-  updatedUser = await fetchGuliAccountUser(payload!.accessToken, {
-    ...updatedUser,
-    identities: updatedUser.identities ?? identities,
+  await withCurrentGuliAccount(async ({ user, accessToken, guard }) => {
+    const updated = await unlinkGuliIdentity(accessToken, provider as AccountExternalProviderId);
+    guard.assertCurrent();
+    if (updated.uid !== user.uid) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "账户资料与原登录身份不一致，请重新登录。");
+    const refreshed = await fetchGuliAccountUser(accessToken, { ...updated, identities: updated.identities ?? identities }, guard.assertCurrent);
+    await persistCurrentUser(refreshed, accountSessionVersion, guard.identityVersion);
   });
-  await persistCurrentUser(updatedUser);
+  accountCenterCache = null;
   return getAccountStatus();
 }
 
@@ -620,10 +772,16 @@ export async function confirmOAuthLogin(
     throw error;
   }
 
+  const identityVersion = accountIdentityVersion;
+  const callbackVersion = oauthCallbackVersion;
+  const assertPending = () => {
+    if (identityVersion !== accountIdentityVersion || callbackVersion !== oauthCallbackVersion || pending !== pendingOAuthConfirmation) throw new StaleTokenRefreshError();
+  };
   const normalizedSelection = normalizeOAuthProfileSelection(selection, pending);
 
   if (pending.purpose === "link") {
     await confirmOAuthLink(pending);
+    assertPending();
     const linkedCurrent = requireCurrentGuliAccount();
     const payload = tokenManager.getPayload();
     if (!payload) {
@@ -636,7 +794,9 @@ export async function confirmOAuthLogin(
       linkedCurrent,
       linkedCurrent,
     );
-    await persistCurrentUser(updatedUser);
+    assertPending();
+    await persistCurrentUser(updatedUser, accountSessionVersion, identityVersion);
+    assertPending();
     clearPendingOAuthConfirmation();
     logger.info("account", "oauth-link-succeeded", {
       uid: currentUser?.uid,
@@ -654,11 +814,12 @@ export async function confirmOAuthLogin(
     pending.session.user,
     currentUser,
   );
+  assertPending();
   await persistSession(
     { ...pending.session, user: updatedUser },
     pending.provider,
     pending.loginProvider,
-    { broadcast: false, successfulLoginMethod: pending.loginMethod },
+    { broadcast: false, successfulLoginMethod: pending.loginMethod, expectedIdentityVersion: identityVersion },
   );
   clearPendingOAuthConfirmation();
   logger.info("account", "oauth-login-succeeded", {
@@ -685,10 +846,16 @@ export function cancelOAuthLogin(): { cancelled: boolean } {
 export async function handleOAuthCallback(rawUrl: string): Promise<AccountPublicStatus> {
   const identityVersion = accountIdentityVersion;
   const callbackVersion = oauthCallbackVersion;
-  const result = await oauthHandleCallback(rawUrl);
-  if (identityVersion !== accountIdentityVersion || callbackVersion !== oauthCallbackVersion) {
-    throw new StaleTokenRefreshError();
+  const assertCallbackCurrent = () => {
+    if (identityVersion !== accountIdentityVersion || callbackVersion !== oauthCallbackVersion) throw new IgnoredOAuthCallbackError();
+  };
+  let result: Awaited<ReturnType<typeof oauthHandleCallback>>;
+  try { result = await oauthHandleCallback(rawUrl); } catch (error) {
+    assertCallbackCurrent();
+    throw error;
   }
+  assertCallbackCurrent();
+  const assertTransactionCurrent = () => { assertCallbackCurrent(); result.assertCurrent?.(); };
   const { session, provider, loginProvider, purpose, expectedUid } = result;
   if (purpose === "link") {
     if (!currentUser || !tokenManager.getPayload() || expectedUid !== currentUser.uid) {
@@ -701,7 +868,7 @@ export async function handleOAuthCallback(rawUrl: string): Promise<AccountPublic
     broadcastAccountStatus();
     return getAccountStatus();
   }
-  return completeOAuthLogin(session, provider, loginProvider);
+  return completeOAuthLogin(session, provider, loginProvider, loginProvider, assertTransactionCurrent);
 }
 
 async function completeOAuthLogin(
@@ -709,10 +876,13 @@ async function completeOAuthLogin(
   provider: AccountProviderId,
   loginProvider: AccountLoginProviderId,
   loginMethod: AccountLoginMethod = loginProvider,
+  assertCurrent: () => void = () => undefined,
 ): Promise<AccountPublicStatus> {
+  assertCurrent();
   await persistSession(session, provider, loginProvider, {
     broadcast: false,
     successfulLoginMethod: loginMethod,
+    assertTransactionCurrent: assertCurrent,
   });
   clearPendingOAuthConfirmation();
   logger.info("account", "oauth-login-succeeded", {
@@ -724,53 +894,30 @@ async function completeOAuthLogin(
 }
 
 async function confirmOAuthLink(pending: PendingOAuthConfirmation): Promise<void> {
-  const current = currentUser;
-  const payload = tokenManager.getPayload();
-  const version = accountSessionVersion;
-  if (
-    !current ||
-    !payload ||
-    currentProvider !== GULI_IDENTITY_PROVIDER ||
-    pending.loginProvider === "email"
-  ) {
-    throw new AccountError(
-      ACCOUNT_ERROR_CODES.NOT_LOGGED_IN,
-      "当前登录账号已失效，请重新登录后再绑定。",
-    );
+  if (pending.loginProvider === "email") {
+    throw new AccountError(ACCOUNT_ERROR_CODES.INPUT_INVALID, "请选择支持关联的登录方式。");
   }
-
-  let updatedUser: AccountUser;
-  if (pending.session.user.uid === current.uid) {
-    // 同一个统一 uid 说明该方式已经被身份服务绑定；不重复创建 identity。
-    try {
-      updatedUser = await fetchGuliAccountUser(payload.accessToken, current);
-    } catch {
-      updatedUser = current;
+  await withCurrentGuliAccount(async ({ user: current, accessToken, guard }) => {
+    let updatedUser = current;
+    if (pending.session.user.uid !== current.uid) {
+      // Both credentials are checked by Identity before an identity is linked.
+      updatedUser = await linkGuliIdentity(accessToken, pending.session.accessToken, pending.loginProvider as AccountExternalProviderId);
+      guard.assertCurrent();
+      if (updatedUser.uid !== current.uid) throw new AccountError(ACCOUNT_ERROR_CODES.TOKEN_INVALID, "绑定结果与原登录身份不一致，请重新登录。");
     }
-  } else {
-    // 只有服务端同时验证当前 token 与待绑定 token 后，才允许真正绑定。
-    updatedUser = await linkGuliIdentity(
-      payload.accessToken,
-      pending.session.accessToken,
-      pending.loginProvider as Exclude<AccountLoginProviderId, "email">,
-    );
     try {
-      updatedUser = await fetchGuliAccountUser(payload.accessToken, {
-        ...updatedUser,
-        identities: updatedUser.identities ?? current.identities,
-      });
-    } catch {
-      // The link request has already been accepted. Keep its validated user
-      // payload and let the next manual refresh fill in profile/avatar data.
-      updatedUser = {
-        ...updatedUser,
-        identities: updatedUser.identities ?? current.identities,
-      };
+      updatedUser = await fetchGuliAccountUser(accessToken, { ...updatedUser, identities: updatedUser.identities ?? current.identities }, guard.assertCurrent);
+    } catch (error) {
+      guard.assertCurrent();
+      if (isPermanentGuliFailure(error)) throw error;
+      // A successful binding remains usable while optional profile reads are unavailable.
     }
-  }
-
-  await persistCurrentUser(updatedUser, version);
+    guard.assertCurrent();
+    await persistCurrentUser(updatedUser, accountSessionVersion, guard.identityVersion);
+  });
 }
+
+
 
 function requireCurrentGuliAccount(): AccountUser {
   if (!currentUser || !tokenManager.getPayload() || currentProvider !== GULI_IDENTITY_PROVIDER) {
@@ -897,27 +1044,22 @@ async function applyOAuthProfileSelection(
 }
 
 async function refreshCurrentUserProfile(): Promise<void> {
-  const current = currentUser;
-  const payload = tokenManager.getPayload();
-  const version = accountSessionVersion;
-  if (!current || !payload) {
-    throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录。");
-  }
-
-  let updatedUser = current;
   if (currentProvider === GULI_IDENTITY_PROVIDER) {
-    updatedUser = await fetchGuliAccountUser(payload.accessToken, current);
-  } else if (getAccountApiBaseUrl()) {
-    updatedUser = await fetchCurrentUser(payload.accessToken);
-  }
-  if (
-    version !== accountSessionVersion ||
-    currentUser?.uid !== current.uid ||
-    tokenManager.getPayload()?.accessToken !== payload.accessToken
-  ) {
+    await withCurrentGuliAccount(async ({ user, accessToken, guard }) => {
+      const updated = await fetchGuliAccountUser(accessToken, user, guard.assertCurrent);
+      guard.assertCurrent();
+      await persistCurrentUser(updated, accountSessionVersion, guard.identityVersion);
+    });
     return;
   }
-  await persistCurrentUser(updatedUser, version);
+  const guard = captureAccountIdentity();
+  const payload = tokenManager.getPayload();
+  if (!payload) throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前未登录。");
+  if (getAccountApiBaseUrl()) {
+    const updated = await fetchCurrentUser(payload.accessToken);
+    guard.assertCurrent();
+    await persistCurrentUser(updated, accountSessionVersion, guard.identityVersion);
+  }
 }
 
 function refreshLocalSession(forceRefresh = false): Promise<void> {
@@ -953,7 +1095,7 @@ async function performLocalSessionRefresh(forceRefresh: boolean): Promise<void> 
       }
 
       if (currentProvider === GULI_IDENTITY_PROVIDER) {
-        return refreshGuliSession(refreshToken);
+        return refreshGuliSession(refreshToken, getGuliAccountSubject(user));
       }
 
       const session = await refreshAccountSession(refreshToken);
@@ -965,7 +1107,7 @@ async function performLocalSessionRefresh(forceRefresh: boolean): Promise<void> 
       : tokenManager.refreshIfNeeded(refresher));
 
     if (
-      version !== accountSessionVersion ||
+      identityVersion !== accountIdentityVersion || version !== accountSessionVersion ||
       currentUser?.uid !== user.uid
     ) {
       return;
@@ -998,7 +1140,7 @@ async function performLocalSessionRefresh(forceRefresh: boolean): Promise<void> 
     // 只在真失效（invalid_grant / REFRESH_FAILED）时清除登录态；网络错误 / 服务暂时不可用
     // 时保留本地会话，让用户能继续使用素材库并在恢复后自动续期（R6 / P064）。
     if (isSessionInvalidated(code) && code !== "ACCOUNT_SESSION_CHANGED") {
-      await clearLocalSession();
+      await clearLocalSession({ code: ACCOUNT_ERROR_CODES.REAUTHENTICATION_REQUIRED, message: "登录已失效，请重新登录。" });
     }
     throw error;
   }
@@ -1029,8 +1171,11 @@ async function persistSession(
   session: AccountSession,
   provider: AccountProviderId,
   loginProvider: AccountLoginProviderId | null = null,
-  options: { broadcast?: boolean; requireWorkProfileRefresh?: boolean; successfulLoginMethod?: AccountLoginMethod } = {},
+  options: { broadcast?: boolean; requireWorkProfileRefresh?: boolean; successfulLoginMethod?: AccountLoginMethod; expectedIdentityVersion?: number; assertTransactionCurrent?: () => void } = {},
 ): Promise<void> {
+  options.assertTransactionCurrent?.();
+  const expectedIdentityVersion = options.expectedIdentityVersion ?? accountIdentityVersion;
+  if (expectedIdentityVersion !== accountIdentityVersion) throw new StaleTokenRefreshError();
   accountSessionVersion += 1;
   const payload: AccountTokenPayload = {
     accessToken: session.accessToken,
@@ -1049,16 +1194,36 @@ async function persistSession(
   };
 
   const writeVersion = accountSessionVersion;
+  let committedIdentityVersion: number | null = null;
+  const assertCommittedIdentity = () => {
+    if (writeVersion !== accountSessionVersion || committedIdentityVersion !== accountIdentityVersion || currentUser?.uid !== session.user.uid) throw new StaleTokenRefreshError();
+  };
   await enqueueAccountWrite(async () => {
-    if (writeVersion !== accountSessionVersion) {
-      return;
-    }
-    await writeAccountFile(file);
-    if (writeVersion !== accountSessionVersion) {
-      return;
+    const assertWriteCurrent = () => {
+      options.assertTransactionCurrent?.();
+      if (writeVersion !== accountSessionVersion || expectedIdentityVersion !== accountIdentityVersion) throw new StaleTokenRefreshError();
+    };
+    assertWriteCurrent();
+    const previousFile = await readAccountFile();
+    assertWriteCurrent();
+    let fileCommitted = false;
+    try {
+      await writeAccountFile(file, assertWriteCurrent);
+      fileCommitted = true;
+      assertWriteCurrent();
+    } catch (error) {
+      // Cancellation can arrive while the atomic rename is in the OS queue.
+      // Restore the prior encrypted file while writes are still serialized;
+      // a newer login then commits through the same queue after this task.
+      if (fileCommitted) await writeAccountFile(previousFile ?? createEmptyAccountFile());
+      throw error;
     }
     if (options.successfulLoginMethod || currentUser?.uid !== session.user.uid) {
       accountIdentityVersion += 1;
+      accountCenterCache = null;
+      accountCenterFailure = null;
+      accountCenterInFlight = null;
+      lastSessionError = null;
       pendingTokenPersistence = null;
     }
     tokenManager.setPayload(payload);
@@ -1067,28 +1232,37 @@ async function persistSession(
     currentProvider = provider;
     currentLoginProvider = loginProvider;
     lastLoginMethod = file.lastLoginMethod ?? null;
+    committedIdentityVersion = accountIdentityVersion;
     scheduleTokenRefresh(payload.expiresAt);
     // Update only already-owned works. Never claim older anonymous materials.
     try {
       const { refreshOwnedWorkProfile } = await import("../library/workAttribution");
+      assertCommittedIdentity();
       await refreshOwnedWorkProfile(session.user);
+      assertCommittedIdentity();
     } catch {
+      assertCommittedIdentity();
       logger.warn("account", "works:profile-refresh-failed", { code: "WORK_PROFILE_REFRESH_FAILED" });
       if (options.requireWorkProfileRefresh) {
         broadcastAccountStatus();
         throw new AccountError(ACCOUNT_ERROR_CODES.NETWORK_ERROR, "账户资料已保存，但本地作品头像更新失败。请检查数据目录可写后刷新账户资料。");
       }
     }
+    assertCommittedIdentity();
     if (options.broadcast !== false) {
       broadcastAccountStatus();
     }
   });
+  assertCommittedIdentity();
 }
 
 async function persistCurrentUser(
   user: AccountUser,
   expectedVersion = accountSessionVersion,
+  expectedIdentityVersion = accountIdentityVersion,
 ): Promise<void> {
+  if (expectedIdentityVersion !== accountIdentityVersion || user.uid !== currentUser?.uid) throw new StaleTokenRefreshError();
+  if (currentProvider === GULI_IDENTITY_PROVIDER) getGuliAccountSubject(user);
   if (expectedVersion !== accountSessionVersion) {
     throw new AccountError(ACCOUNT_ERROR_CODES.NOT_LOGGED_IN, "当前登录账号已变化。");
   }
@@ -1117,12 +1291,16 @@ async function persistCurrentUser(
     },
     currentProvider,
     currentLoginProvider,
-    { requireWorkProfileRefresh: true },
+    { requireWorkProfileRefresh: true, expectedIdentityVersion },
   );
 }
 
-async function clearLocalSession(): Promise<void> {
+async function clearLocalSession(error: AccountOperationError | null = null): Promise<void> {
   accountIdentityVersion += 1;
+  accountCenterCache = null;
+  accountCenterFailure = null;
+  accountCenterInFlight = null;
+  lastSessionError = error;
   pendingTokenPersistence = null;
   oauthCancelLogin();
   accountSessionVersion += 1;
@@ -1132,13 +1310,14 @@ async function clearLocalSession(): Promise<void> {
   currentProvider = null;
   currentLoginProvider = null;
   cancelTokenRefresh();
+  broadcastAccountStatus(error ?? undefined);
   const clearVersion = accountSessionVersion;
   await enqueueAccountWrite(async () => {
     if (clearVersion !== accountSessionVersion) {
       return;
     }
     await writeAccountFile({ ...createEmptyAccountFile(), lastLoginMethod });
-    broadcastAccountStatus();
+    if (clearVersion === accountSessionVersion) broadcastAccountStatus(error ?? undefined);
   });
 }
 
@@ -1309,6 +1488,7 @@ function broadcastAccountStatus(error?: { code: string; message: string }): void
 
 /** OAuth 回调失败时也通知渲染层，让用户能直接看到可重试的结构化错误。 */
 export function broadcastAccountError(error: unknown): void {
+  if (error instanceof StaleTokenRefreshError) return;
   const record = error && typeof error === "object" ? (error as Record<string, unknown>) : {};
   const code = isAccountErrorCode(record.code)
     ? record.code
@@ -1321,6 +1501,14 @@ export function broadcastAccountError(error: unknown): void {
 
 /** 仅供测试：清空模块内存状态（不触碰磁盘）。 */
 export function resetAccountServiceForTests(): void {
+  accountIdentityVersion += 1;
+  accountCenterCache = null;
+  accountCenterFailure = null;
+  accountCenterInFlight = null;
+  localRefreshInFlight = null;
+  pendingTokenPersistence = null;
+  lastSessionError = null;
+  cancelTokenRefresh();
   lastLoginMethod = null;
   tokenManager.clear();
   clearPendingOAuthConfirmation();

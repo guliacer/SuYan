@@ -17,6 +17,11 @@ if (!requestedVersion || requestedVersion.startsWith("-")) {
 const tagName = requestedVersion.startsWith("v") ? requestedVersion : `v${requestedVersion}`;
 const notesPath = path.join(projectRoot, "docs", "releases", `${tagName}.md`);
 
+const originalProjectNotice = "**原项目地址 / Original project:** https://github.com/guliacer/SuYan";
+// v0.5.0 is the first release covered by the pinned source-attribution rule.
+// Keep frozen v0.4.x and earlier release bodies valid without rewriting them.
+const sourceAttributionRequired = !/^v?0\.[0-4]\.\d+(?:[-+].*)?$/.test(requestedVersion);
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
@@ -42,7 +47,14 @@ function validateNotes(text, label) {
   ];
   const errors = checks.filter(([, pattern]) => !pattern.test(source)).map(([name]) => `${label}: missing ${name}`);
 
-  if (!/^\s*<details>\s*/i.test(source)) errors.push(`${label}: English description must be the first visible release section`);
+  const hasPinnedSource = source.split("\n", 1)[0] === originalProjectNotice;
+  if (sourceAttributionRequired && !hasPinnedSource) {
+    errors.push(`${label}: first visible line must be ${originalProjectNotice}`);
+  }
+  const releaseSections = hasPinnedSource ? source.slice(originalProjectNotice.length).trimStart() : source;
+  if (!/^\s*<details>\s*/i.test(releaseSections)) {
+    errors.push(`${label}: English description must immediately follow the original project notice`);
+  }
   if (/^\s*\[/.test(source)) errors.push(`${label}: release notes look like a serialized JSON array`);
   if (/\\`/.test(source)) errors.push(`${label}: release notes contain escaped Markdown backticks`);
   if (/(?:TODO|TBD|待补充|待填写)/i.test(source)) errors.push(`${label}: release notes contain a placeholder`);

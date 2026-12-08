@@ -23,7 +23,6 @@ import { resolvePromptTemplateText } from "../utils/promptSplit";
 import { useLocale } from "@/components/LocaleProvider";
 
 const managerPageSize = 80;
-const managerShellMaxWidth = 1400;
 
 type SortKey = "default" | "title" | "createdAt" | "updatedAt";
 type SortDirection = "asc" | "desc";
@@ -650,7 +649,6 @@ export function PromptLibraryManagerView({
         {variant === "page" && !hideScrollTopButton ? (
           <CardScrollTopButton
             className="fixed bottom-[calc(1.5rem+var(--app-window-gutter))] z-50 min-[1024px]:bottom-[calc(2.5rem+var(--app-window-gutter))] min-[1440px]:bottom-[calc(3rem+var(--app-window-gutter))]"
-            contentMaxWidth={managerShellMaxWidth}
             onClick={handleScrollToTop}
           />
         ) : null}

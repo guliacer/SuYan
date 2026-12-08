@@ -192,6 +192,12 @@ export function partitionSlugForTarget(targetId: string, customUrl?: string | nu
   return slugFromDomain(domainOf(targetId) || resolveWebAssistantSiteId(targetId));
 }
 
+export type WebAssistantNavigationState = {
+  platform: WebAssistantTargetId;
+  customUrl: string | null;
+  canGoBack: boolean;
+};
+
 export type WebAssistantPrepareInput = {
   /** 目标 id：站点 slug 或「自定义」。 */
   platform: WebAssistantTargetId;

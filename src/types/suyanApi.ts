@@ -1,3 +1,5 @@
+import type { AppUpdateDownload } from "../../electron/shared/updateDownloads";
+
 import type { VoiceInputDestination, VoiceInputStatus } from "./voiceInput";
 import type { TagOrganizationPreview, TagOrganizationRequest } from "../features/library/types/tagKnowledge";
 import type { WeatherCity, WeatherForecast, WeatherPromptClaim, WeatherSettings, SaveWeatherSettingsInput } from "./weather";
@@ -38,6 +40,7 @@ import type {
 import type {
   WebAssistantBounds,
   WebAssistantPrepareInput,
+  WebAssistantNavigationState,
   WebAssistantTargetId,
   WebAssistantVisibilityScope,
 } from "../features/library/types/webAssistant";
@@ -492,7 +495,11 @@ export type AppUpdateCheckData = {
   releaseUrl: string | null;
   publishedAt: string | null;
   message: string;
-  source: "github-api" | "github-atom" | "none";
+  source: "r2-manifest" | "github-api" | "github-atom" | "none";
+  channel?: "installer" | "portable";
+  downloads?: AppUpdateDownload[];
+  backupSources?: { baidu: { url: string; extractionCode: string | null }; quark: { url: string } };
+  releaseNotes?: string;
 };
 
 export type AppUpdatePreferences = {
@@ -518,6 +525,7 @@ export type SuyanApi = {
   openExternalUrl: (url: string) => Promise<IpcResult<{ opened: true }>>;
   openDataDirectory: () => Promise<IpcResult<{ opened: true; path: string }>>;
   checkForUpdates: () => Promise<IpcResult<AppUpdateCheckData>>;
+  readAppUpdateBackupSources: () => Promise<IpcResult<NonNullable<AppUpdateCheckData["backupSources"]>>>;
   readAppUpdatePreferences: () => Promise<IpcResult<AppUpdatePreferences>>;
   saveAppUpdatePreferences: (preferences: AppUpdatePreferences) => Promise<IpcResult<AppUpdatePreferences>>;
   readRecommendationPreferences: () => Promise<IpcResult<RecommendationPreferences>>;
@@ -650,6 +658,7 @@ export type SuyanApi = {
     url: string,
   ) => Promise<IpcResult<AddVideoReferenceImageData>>;
   submitToGallery: (input: GallerySubmissionInput) => Promise<IpcResult<GallerySubmissionResult>>;
+  quickLoginGallery: () => Promise<IpcResult<{ loggedIn: true }>>;
   exportZip: (itemIds: string[], authorChoice?: ArchiveExportAuthorChoice) => Promise<IpcResult<ExportZipData>>;
   importZip: () => Promise<IpcResult<ImportZipData>>;
   readAiSettings: () => Promise<IpcResult<PublicAiProviderSettings>>;
@@ -681,7 +690,9 @@ export type SuyanApi = {
   showDoubaoWebCanvas: () => Promise<IpcResult<{ visible: true }>>;
   hideDoubaoWebCanvas: () => Promise<IpcResult<{ visible: false }>>;
   generateImagesWithDoubaoWeb: (payload: AiImageGenerationPayload) => Promise<IpcResult<AiImageGenerationData>>;
-  prepareWebAssistant: (input: WebAssistantPrepareInput) => Promise<IpcResult<{ platform: WebAssistantTargetId }>>;
+  prepareWebAssistant: (input: WebAssistantPrepareInput) => Promise<IpcResult<{ platform: WebAssistantTargetId; canGoBack: boolean }>>;
+  goBackWebAssistant: (platform: WebAssistantTargetId, customUrl?: string | null) => Promise<IpcResult<{ navigated: boolean; canGoBack: boolean }>>;
+  onWebAssistantNavigationChanged: (callback: (state: WebAssistantNavigationState) => void) => () => void;
   setWebAssistantBounds: (
     payload: { platform: WebAssistantTargetId; bounds: WebAssistantBounds; customUrl?: string | null },
   ) => Promise<IpcResult<{ updated: true }>>;
@@ -810,7 +821,7 @@ export type SuyanApi = {
   toggleAlwaysOnTopWindow: () => Promise<IpcResult<{ alwaysOnTop: boolean }>>;
   isWindowAlwaysOnTop: () => Promise<IpcResult<{ alwaysOnTop: boolean }>>;
   onWindowMaximizeChange: (callback: (maximized: boolean) => void) => () => void;
-  /** 导出 TXT / ZIP 日志；反馈模式会自动准备 ZIP 并打开 GitHub Issue。 */
+  /** 导出 TXT / ZIP 日志；反馈模式会生成日志草稿并打开网页反馈。 */
   exportLogs: (options?: LogExportOptions) => Promise<IpcResult<LogExportResult>>;
   /** 账号系统（docs/账号登录实施总方案.md）：渲染层只消费公开登录态，token 永不进入渲染层。 */
   accountGetStatus: () => Promise<IpcResult<AccountPublicStatus>>;
@@ -839,6 +850,10 @@ export type SuyanApi = {
   ) => Promise<IpcResult<AccountPublicStatus>>;
   accountLogout: () => Promise<IpcResult<AccountPublicStatus>>;
   accountRefresh: () => Promise<IpcResult<AccountPublicStatus>>;
+  accountReadCenter: (force?: boolean) => Promise<IpcResult<import("../features/account/types/account").AccountCenterSnapshot>>;
+  accountReadFeedbackInbox: (force?: boolean) => Promise<IpcResult<import("../features/account/types/feedback").FeedbackInboxSnapshot>>;
+  accountReadFeedbackMessage: (id: string) => Promise<IpcResult<import("../features/account/types/feedback").FeedbackReadMessageResult>>;
+  accountOpenManagement: () => Promise<IpcResult<{ opened: true; identityVersion: number }>>;
   accountUpdateProfile: (
     input: AccountProfileUpdateInput,
   ) => Promise<IpcResult<AccountPublicStatus>>;
@@ -850,7 +865,7 @@ export type SuyanApi = {
 
 export type LogExportRange = "today" | "7d" | "all";
 export type LogExportFormat = "txt" | "zip";
-export type LogExportPurpose = "save" | "feedback";
+export type LogExportPurpose = "save" | "feedback" | "github";
 export type LogExportLevel = "DEBUG" | "INFO" | "WARN" | "ERROR";
 
 export type LogExportOptions = {

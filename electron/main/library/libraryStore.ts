@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { repairLegacyAutomaticPromptTitle } from "../../../src/features/prompts/utils/promptTitle";
 import path from "node:path";
 import { normalizeLibraryImportSource } from "../../../src/features/library/utils/libraryImportSource";
 import type { LibraryFile, LibraryItem, MediaStorage, VideoKeyframe } from "../../../src/features/library/types/library";
@@ -121,7 +122,8 @@ async function readLibraryFileUnlocked(): Promise<LibraryFile> {
   const taxonomy = normalizedLibrary.categoryTaxonomy ?? createEmptyCategoryTaxonomy();
   const migrated = migrateLibraryFileCategories(normalizedLibrary, taxonomy);
 
-  if (migrated.changed || parsed.schemaVersion !== schemaVersion || loaded.restoredFromBackup) {
+  const repairedTitles = normalizedLibrary.items.some((item, index) => item.title !== parsed.items[index].title);
+  if (migrated.changed || repairedTitles || parsed.schemaVersion !== schemaVersion || loaded.restoredFromBackup) {
     return writeLibraryFileUnlocked(migrated.library, { skipNormalize: false });
   }
 
@@ -330,7 +332,7 @@ export function normalizeItem(item: LibraryItem): LibraryItem {
 
   return {
     id: item.id,
-    title: item.title,
+    title: repairLegacyAutomaticPromptTitle(item.title, item.prompt),
     imageFileName: item.imageFileName,
     mediaStorage: normalizeMediaStorage(item.mediaStorage),
     prompt: item.prompt,

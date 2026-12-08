@@ -4,8 +4,9 @@ const path = require("node:path");
 const zlib = require("node:zlib");
 const { build, Platform } = require("electron-builder");
 const { obfuscateDirectory } = require("./scripts/obfuscate-electron.cjs");
+const { resolveUpdateBaseUrl } = require("./scripts/update-release-target.cjs");
 const { resolveReleaseEdition, releaseArtifactName, stageSignedReleaseComponents,
-  assertCleanReleaseData, walkFiles, checkBundledComponentRuntime } = require("./scripts/release-editions.cjs");
+  assertCleanReleaseData, walkFiles } = require("./scripts/release-editions.cjs");
 const {
   writeIntegrityManifest,
   resolveIntegrityAuthor,
@@ -856,6 +857,8 @@ async function prepareInstallerThemeStage(options = {}) {
 
   fs.mkdirSync(destinationDir, { recursive: true });
   fs.copyFileSync(sourcePath, path.join(destinationDir, "installer.nsh"));
+  fs.copyFileSync(path.join(path.dirname(sourcePath), "installer-data-protection.ps1"),
+    path.join(destinationDir, "installer-data-protection.ps1"));
 
   const sharp = require("sharp");
   const resources = [
@@ -1671,6 +1674,12 @@ function assertSharpNativeFiles(libDir, context) {
   }
 }
 
+function assertSharpCanLoad(baseFile) {
+  require("node:child_process").execFileSync(process.execPath, ["-e",
+    "const req = require('node:module').createRequire(process.argv[1]); if (typeof req('sharp') !== 'function') throw new Error('sharp did not export a callable image processor');",
+    baseFile], { stdio: "pipe", windowsHide: true });
+}
+
 function assertVendorRuntimeDependencies() {
   const expectedPaths = [
     path.join(vendorNodeModulesDir, "sharp", "package.json"),
@@ -1710,10 +1719,7 @@ function assertVendorRuntimeDependencies() {
   }
 
   try {
-    const sharp = vendorRequire("sharp");
-    if (typeof sharp !== "function") {
-      throw new Error("sharp did not export a callable image processor");
-    }
+    assertSharpCanLoad(path.join(vendorDir, "package.cjs"));
   } catch (error) {
     throw new Error(`Packaged sharp runtime failed to load: ${formatError(error)}`);
   }
@@ -1749,9 +1755,8 @@ function assertPackagedRuntimeDependencies(winUnpackedDir) {
     }
   }
 
-  const vendorRequire = createRequire(path.join(resourcesDir, "vendor", "package.cjs"));
   try {
-    vendorRequire("sharp");
+    assertSharpCanLoad(path.join(resourcesDir, "vendor", "package.cjs"));
   } catch (error) {
     throw new Error(`Packaged sharp runtime cannot be loaded: ${formatError(error)}`);
   }
@@ -1790,12 +1795,22 @@ async function main() {
   assertNoPersonalLibraryPayload(path.join(stageDir, "dist"));
   assertNoPersonalLibraryPayload(path.join(stageDir, "dist-electron"));
   createStagePackage();
+  const updateBaseUrl = resolveUpdateBaseUrl();
+  const updateConfigPath = path.join(stageDir, "suyan-update-config.json");
+  const updateConfigTemp = updateConfigPath + ".tmp-" + process.pid;
+  fs.writeFileSync(updateConfigTemp, JSON.stringify({ schemaVersion: 1, manifestBaseUrl: updateBaseUrl }, null, 2) + "\n", "utf8");
+  fs.renameSync(updateConfigTemp, updateConfigPath);
+  fs.copyFileSync(path.join(projectRoot, "config", "update-backup-sources.json"), path.join(stageDir, "suyan-update-backup-sources.json"));
   const obfuscationSummary = obfuscateDirectory(path.join(stageDir, "dist-electron"));
   const removedStageMaps = removeStageSourceMaps(stageDir);
   // Signed third-party component files must remain byte-identical to their manifests.
   if (releaseEdition === "full") {
     bundledLocalComponents = await stageSignedReleaseComponents(projectRoot, stageDir, process.env.SUYAN_COMPONENT_RELEASE_DIR);
-    await checkBundledComponentRuntime(projectRoot, stageDir);
+    // Keep native component DLLs in a child process so the successful stage can be removed.
+    require("node:child_process").execFileSync(process.execPath, ["-e",
+      "require(process.argv[1]).checkBundledComponentRuntime(process.argv[2], process.argv[3]).catch(e => { console.error(e); process.exitCode = 1; });",
+      path.join(projectRoot, "scripts/release-editions.cjs"), projectRoot, stageDir],
+      { stdio: "inherit", windowsHide: true });
   }
   const releaseComponentFiles = releaseEdition ? walkFiles(path.join(stageDir, "data/components")) : [];
   if (removedStageMaps > 0) {
@@ -1860,6 +1875,14 @@ async function main() {
           from: "startup-assets",
           to: "startup-assets",
         },
+        {
+          from: "suyan-update-config.json",
+          to: "suyan-update-config.json",
+        },
+        {
+          from: "suyan-update-backup-sources.json",
+          to: "suyan-update-backup-sources.json",
+        },
         ...(asrRuntimeAvailable
           ? [
               {
@@ -1896,7 +1919,10 @@ async function main() {
       ],
       afterPack: async (context) => {
         copyVendorRuntimeResources(context);
-        if (releaseEdition) assertCleanReleaseData(context.appOutDir, releaseEdition, releaseComponentFiles);
+        if (releaseEdition) {
+          fs.writeFileSync(path.join(context.appOutDir, ".suyan-install-kind"), "portable\n", "utf8");
+          assertCleanReleaseData(context.appOutDir, releaseEdition, releaseComponentFiles);
+        }
       },
       win: {
         ...sourcePackage.build.win,
@@ -1948,6 +1974,9 @@ async function main() {
     assertPackagedRuntimeDependencies(path.join(packageOutputDir, "win-unpacked"));
     assertPackagedEmptyShell(path.join(packageOutputDir, "win-unpacked"));
   }
+  // These generated directories are shared staging, never the promoted application or explicit output.
+  removeDirectoryIfExists(stageDir);
+  if (shouldPromoteDefaultRelease) removeDirectoryIfExists(packageOutputDir);
 }
 
 if (require.main === module) {

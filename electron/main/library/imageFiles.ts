@@ -58,7 +58,7 @@ import { attributeWork, hasWorkAuthor } from "../../../src/features/library/util
 import { snapshotWorkAuthor } from "./workAttribution";
 import { embedWorkInPng, readWorkFromImage, readWorkFromImageFile } from "./workImageExchange";
 import { getSharp } from "../runtime/imageRuntime";
-import { compactAutomaticPromptTitle } from "../../../src/features/prompts/utils/promptTitle";
+import { compactAutomaticPromptTitle, getPromptTitleFirstLine } from "../../../src/features/prompts/utils/promptTitle";
 
 export type ImportProgress = {
   current: number;
@@ -533,9 +533,10 @@ function buildImportedMediaItem(
   imageFileName: string,
   now: string,
 ): LibraryItem {
+  const title = draft.title.trim() ? getPromptTitleFirstLine(draft.title) : compactAutomaticPromptTitle(draft.prompt, "");
   return {
     id,
-    title: draft.title,
+    title,
     imageFileName,
     prompt: draft.prompt,
     negativePrompt: draft.negativePrompt,
@@ -547,7 +548,7 @@ function buildImportedMediaItem(
       prompt: draft.prompt,
       tags: draft.tags,
       generationMethod: draft.generationMethod ?? "",
-      title: draft.title,
+      title,
     }),
     sourceUrl: null,
     authorName: null,
@@ -562,6 +563,8 @@ function readImportImageBufferMetadataDraft(
   fileName: string,
   data: Uint8Array,
   fallbackDraft?: PromptImportDraft,
+  preferRequestMetadata = false,
+  requestPromptResolved = false,
 ): PromptImportDraft {
   if (path.extname(fileName).toLowerCase() !== ".png") {
     return fallbackDraft ?? createEmptyPromptImportDraft();
@@ -570,6 +573,26 @@ function readImportImageBufferMetadataDraft(
   try {
     const parsed = parsePromptDraftFromImageMetadata(data);
     if (!fallbackDraft) return parsed;
+    if (preferRequestMetadata) {
+      // 执行快照明确给出的非空字段优先；空值及其余字段仍保留 PNG 的解析结果。
+      const preferredDraft: Partial<PromptImportDraft> = {};
+      for (const key of ["prompt", "title", "generationMethod"] as const) {
+        const value = fallbackDraft[key];
+        if (typeof value !== "string" || !value.trim()) continue;
+        // ComfyUI 只描述来源；没有明确 CLIP 类型时保留 PNG 已解析出的模型。
+        if (key === "generationMethod" && value.trim().toLowerCase() === "comfyui") continue;
+        preferredDraft[key] = value;
+      }
+      const mergedDraft = mergePromptImportDrafts(preferredDraft, parsed, fallbackDraft);
+      if (requestPromptResolved && !fallbackDraft.prompt.trim()) {
+        return {
+          ...mergedDraft,
+          prompt: "",
+          title: fallbackDraft.title.trim() ? mergedDraft.title : "",
+        };
+      }
+      return mergedDraft;
+    }
     // 内嵌元数据优先；外置字段仅在 PNG 未嵌入该字段时补充（如 JPEG/WEBP 或压缩保存未带 prompt 的场景）。
     return mergePromptImportDrafts(parsed, fallbackDraft);
   } catch (error) {
@@ -627,7 +650,7 @@ export type GeneratedImageImportResult = ImportImageBuffersResult & {
  */
 export async function importImageBuffers(
   images: ImportImageBufferInput[],
-  options?: { fallbackDraft?: PromptImportDraft },
+  options?: { fallbackDraft?: PromptImportDraft; preferRequestMetadata?: boolean; requestPromptResolved?: boolean },
 ): Promise<ImportImageBuffersResult> {
   const importAuthor = getAuthorInfo();
   const validImages = images.filter((image) => image.data && image.data.byteLength > 0);
@@ -647,7 +670,13 @@ export async function importImageBuffers(
   const prepared = validImages.map((image) => ({
     name: image.name,
     data: image.data,
-    draft: readImportImageBufferMetadataDraft(image.name, image.data, fallbackDraft),
+    draft: readImportImageBufferMetadataDraft(
+      image.name,
+      image.data,
+      fallbackDraft,
+      options?.preferRequestMetadata,
+      options?.requestPromptResolved,
+    ),
   }));
   for (const image of prepared) {
     const promptFingerprint = createHash("sha256")

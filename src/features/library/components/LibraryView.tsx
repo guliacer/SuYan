@@ -22,6 +22,7 @@ import { createPortal } from "react-dom";
 import { usePromptCards } from "@/hooks/usePromptCards";
 import { useLexiconMenuViewport } from "../hooks/useLexiconMenuViewport";
 import { CanvasPageAtmosphere } from "./CanvasPageAtmosphere";
+import { CategoryAnalysisRain } from "./CategoryAnalysisRain";
 import type {
   AppUpdateCheckData,
   ExportZipData,
@@ -88,6 +89,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { PromptLibraryErrorBoundary } from "@/components/ui/PromptLibraryErrorBoundary";
 import { CardScrollTopButton } from "./CardScrollTopButton";
 import { appVersion, suyanGithubReleasesUrl } from "../appVersion";
+import type { PromptAnalysisRunResult } from "../utils/remotePromptAnalysis";
 import { ImageDropOverlay } from "./shell/ImageDropOverlay";
 import { StatusToast } from "./shell/StatusToast";
 import { AiErrorDialog } from "./shell/AiErrorDialog";
@@ -119,6 +121,7 @@ import type {
   ThemePreset,
 } from "../types/library";
 import type { AiAnalyzePromptPayload, AiImageGenerationPayload } from "../types/ai";
+import { isLocalAiProvider, LOCAL_AI_THINKING_NOTICE } from "../utils/localAi";
 import type { CanvasPromptOrigin, DoubaoWebCanvasStatus } from "../types/canvas";
 import { NsfwImage } from "./NsfwImage";
 import { VisualLifeMediaFrame } from "./VisualLifeEffectOverlay";
@@ -263,9 +266,8 @@ const contentShellClassName = "mx-auto w-full";
 const lexiconShellClassName = "mx-auto w-full";
 // 网页助手是沉浸式工作区，不沿用素材浏览的 1280px 内容壳层。
 const webAssistantShellClassName = "mx-auto h-full min-h-0 w-full max-w-[1760px]";
-const contentShellMaxWidth = 1280;
-const lexiconShellMaxWidth = 1400;
 const pageGutterClassName = "px-3 min-[640px]:px-5 min-[900px]:px-6 min-[1024px]:px-8 min-[1440px]:px-10";
+const galleryResultsGutterClassName = "px-8 min-[1440px]:px-10";
 /** Waterfall column count: smooth 2–10 steps (matches persisted store range). */
 const minMasonryColumnCount = 2;
 const maxMasonryColumnCount = 10;
@@ -306,6 +308,7 @@ type LibrarySidebarActiveView =
   | "systemPreferences";
 type CategoryAnalysisStatus = "running" | "completed" | "canceled" | "failed";
 type CategoryAnalysisProgress = {
+  includeTags?: boolean;
   analyzed: number;
   currentTitle: string;
   failed: number;
@@ -432,7 +435,6 @@ export function LibraryView() {
   const statusMessage = useLibraryStore((state) => state.statusMessage);
   const aiErrorDialog = useLibraryStore((state) => state.aiErrorDialog);
   const clearAiErrorDialog = useLibraryStore((state) => state.clearAiErrorDialog);
-  const aiAnalysisCircuitOpen = useLibraryStore((state) => state.aiAnalysisCircuitOpen);
   const load = useLibraryStore((state) => state.load);
   const showStatusMessage = useLibraryStore((state) => state.showStatusMessage);
   const setSearchQuery = useLibraryStore((state) => state.setSearchQuery);
@@ -521,6 +523,8 @@ export function LibraryView() {
   const initializeAccountStore = useAccountStore((state) => state.initialize);
   const accountDialogOpen = useAccountStore((state) => state.dialogOpen);
   const accountProfile = useAccountStore(state => state.user);
+  const accountStatus = useAccountStore((state) => state.status);
+  const accountProvider = useAccountStore((state) => state.provider);
   const [exportAuthorPrompt, setExportAuthorPrompt] = useState<{ itemIds: string[]; data: ExportZipData } | null>(null);
   const refreshWorkAuthors = useLibraryStore(state => state.refreshWorkAuthors);
   useEffect(() => { if (accountProfile) void refreshWorkAuthors(); }, [accountProfile?.uid, accountProfile?.avatarUrl, accountProfile?.username, refreshWorkAuthors]);
@@ -594,7 +598,8 @@ export function LibraryView() {
   const [isAboutOpen, setIsAboutOpen] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdateCheckData | null>(null);
   const [isLogExportOpen, setIsLogExportOpen] = useState(false);
-  const [logExportAction, setLogExportAction] = useState<"save" | "feedback" | null>(null);
+  const [logExportAction, setLogExportAction] = useState<"save" | "feedback" | "github" | null>(null);
+  const [feedbackExportError, setFeedbackExportError] = useState<string | null>(null);
   const isExportingLogs = logExportAction !== null;
   const [isImageDragOver, setIsImageDragOver] = useState(false);
   const [hasInitialLoadFinished, setHasInitialLoadFinished] = useState(false);
@@ -2060,47 +2065,64 @@ export function LibraryView() {
     setIsSystemPreferencesOpen(true);
   }
 
-  async function handleExportLogs(options: LogExportSelection, action: "save" | "feedback") {
-    if (isExportingLogs) {
-      return;
-    }
+  async function handleExportLogs(options: LogExportSelection, action: "save" | "feedback" | "github") {
+    if (isExportingLogs) return;
 
     setLogExportAction(action);
-    setIsLogExportOpen(false);
+    if (action === "save") {
+      setIsLogExportOpen(false);
+    } else {
+      setFeedbackExportError(null);
+    }
     showStatusMessage({
       type: "info",
-      text: action === "feedback" ? t("正在生成日志 ZIP 并打开 GitHub...") : t("正在整理并导出日志..."),
+      text: action === "feedback"
+        ? t("正在打包日志并准备网页反馈...")
+        : action === "github"
+          ? t("正在打包日志并准备 GitHub 反馈...")
+          : t("正在整理并导出日志..."),
       autoDismissMs: null,
     });
 
     try {
       const result = await window.suyanApi.exportLogs({
         ...options,
-        format: action === "feedback" ? "zip" : options.format,
+        format: action === "feedback" || action === "github" ? "zip" : options.format,
         purpose: action,
       });
 
       if (!result.ok) {
-        showStatusMessage({ type: "error", text: result.error.message || t("日志导出失败，请稍后重试。") });
+        const message = result.error.message || t("导出日志失败，请稍后重试。");
+        if (action === "feedback") setFeedbackExportError(message);
+        showStatusMessage({ type: "error", text: message });
         return;
       }
 
       if (!result.data.exported) {
         if (result.data.entryCount === 0) {
-          showStatusMessage({ type: "info", text: t("当前筛选条件下没有可导出的日志。") });
+          showStatusMessage({ type: "info", text: t("当前筛选条件下没有可用的日志。") });
         } else {
-          showStatusMessage({ type: "info", text: t("已取消日志导出。") });
+          showStatusMessage({ type: "info", text: t("已取消导出。") });
         }
         return;
       }
 
       if (action === "feedback") {
+        setFeedbackExportError(null);
+        setIsLogExportOpen(false);
         showStatusMessage({
           type: "success",
-          text:
-            result.data.entryCount > 0
-              ? t("已打开 GitHub，并在资源管理器中选中日志 ZIP；请把它拖入附件区域。")
-              : t("已打开 GitHub；当前筛选无日志，已生成说明 ZIP 并在资源管理器中选中。"),
+          text: t("已打开网页反馈，筛选后的应用日志已自动附加；可在网页继续填写标题、正文并添加图片。"),
+        });
+        return;
+      }
+
+      if (action === "github") {
+        setFeedbackExportError(null);
+        setIsLogExportOpen(false);
+        showStatusMessage({
+          type: "success",
+          text: t("已打开 GitHub 反馈，日志 ZIP 已生成并选中；可将它拖入 Issue 附件区域。"),
         });
         return;
       }
@@ -2110,8 +2132,10 @@ export function LibraryView() {
         type: "success",
         text: t("已导出 {count} 条日志（{format}）。", { count: result.data.entryCount, format: formatLabel }),
       });
-    } catch {
-      showStatusMessage({ type: "error", text: t("日志导出失败，请稍后重试。") });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : t("导出日志失败，请稍后重试。");
+      if (action === "feedback") setFeedbackExportError(message);
+      showStatusMessage({ type: "error", text: message });
     } finally {
       setLogExportAction(null);
     }
@@ -2333,15 +2357,11 @@ export function LibraryView() {
 
   function applySidebarWidthToDom(nextWidth: number) {
     const sidebarElement = sidebarElementRef.current;
-    const scrollContainer = scrollContainerRef.current;
 
     if (sidebarElement) {
       sidebarElement.style.width = `${nextWidth}px`;
     }
 
-    if (scrollContainer) {
-      scrollContainer.style.setProperty("--library-sidebar-width", `${nextWidth}px`);
-    }
   }
 
   function commitSidebarWidth(nextWidth: number) {
@@ -2406,10 +2426,9 @@ export function LibraryView() {
   // Prefer the live ref so incidental re-renders mid-drag do not snap the
   // width CSS variable back to the last committed React state.
   const liveSidebarWidth = sidebarWidthRef.current;
-  const scrollContainerStyle = {
+  const scrollContainerStyle: CSSProperties = {
     scrollbarGutter: "stable",
-    "--library-sidebar-width": isSidebarOpen ? `${liveSidebarWidth}px` : "0px",
-  } as CSSProperties & Record<"--library-sidebar-width", string>;
+  };
   const workspaceSurfaceStyle = {
     "--library-workspace-width": mainView === "imageUpscale" ? "100%" : `${workspaceWidthPercent}%`,
   } as CSSProperties & Record<"--library-workspace-width", string>;
@@ -2603,7 +2622,7 @@ export function LibraryView() {
                 </div>
               </section>
 
-              <section className={`pb-6 pt-3 ${pageGutterClassName}`}>
+              <section className={`pb-6 pt-3 ${galleryResultsGutterClassName}`}>
                 <div className={contentShellClassName} ref={cardsStartRef}>
                   <div data-feature-guide="gallery-toolbar">
                     <GalleryToolbar
@@ -2666,7 +2685,6 @@ export function LibraryView() {
               {!isDetailOverlayOpen ? (
                 <CardScrollTopButton
                   className="fixed bottom-[calc(1.5rem+var(--app-window-gutter))] z-50 min-[1024px]:bottom-[calc(2.5rem+var(--app-window-gutter))] min-[1440px]:bottom-[calc(3rem+var(--app-window-gutter))]"
-                  contentMaxWidth={contentShellMaxWidth}
                   onClick={scrollHomeToTop}
                 />
               ) : null}
@@ -2996,13 +3014,21 @@ export function LibraryView() {
       {isLogExportOpen ? (
         <LogExportDialog
           activeAction={logExportAction}
+          errorMessage={feedbackExportError}
+          isAuthenticated={accountStatus === "authenticated" && accountProvider === "guli"}
           onClose={() => {
             if (!isExportingLogs) {
               setIsLogExportOpen(false);
+              setFeedbackExportError(null);
             }
           }}
           onExport={(options) => void handleExportLogs(options, "save")}
           onFeedback={(options) => void handleExportLogs(options, "feedback")}
+          onGithubFeedback={(options) => void handleExportLogs(options, "github")}
+          onRequestLogin={() => {
+            setIsLogExportOpen(false);
+            window.dispatchEvent(new Event("suyan:open-account-login"));
+          }}
         />
       ) : null}
 
@@ -3229,7 +3255,7 @@ function LibrarySidebar({
     >
       {/*
         Scroll the menu list so short/low-resolution viewports can still reach
-        every item (e.g. 启动图库 / 日志导出). Keep 主题/关于 pinned below.
+        every item (e.g. 启动图库 / 信息反馈). Keep 主题/关于 pinned below.
       */}
       <nav
         aria-label={t("主导航")}
@@ -3418,7 +3444,7 @@ function LibrarySidebar({
             <SidebarActionButton
               icon={<ScrollText size={17} />}
               isCompact={isCompact}
-              label={t("日志导出")}
+              label={t("信息反馈")}
               onClick={onOpenLogExport}
             />
           ) : null}
@@ -3677,16 +3703,7 @@ type PromptLexiconWorkspaceProps = {
   promptGroups: PromptImageGroup[];
   promptLexicons: PromptLexiconSettings | null;
   categoryTaxonomy?: CategoryTaxonomy | null;
-  onAnalyzePrompt: (payload: AiAnalyzePromptPayload) => Promise<{
-    analysis: {
-      primaryCategory: string;
-      suggestedCategories: string[];
-      suggestedTags: string[];
-      taxonomyPrimaryCategoryId?: string | null;
-      taxonomyBand?: "high" | "mid" | "low" | "none";
-      taxonomyCreatedCategoryIds?: string[];
-    };
-  }>;
+  onAnalyzePrompt: (payload: AiAnalyzePromptPayload) => Promise<PromptAnalysisRunResult>;
   onCopyPrompt: (item: PromptCardData) => void;
   onExportLexicon: (kind: PromptLexiconKind, items: PromptLexiconEntry[]) => Promise<void>;
   onImportLexicon: (kind: PromptLexiconKind) => Promise<PromptLexiconEntry[] | null>;
@@ -3719,6 +3736,7 @@ type PromptLexiconWorkspaceProps = {
 
 type PromptGroupAnalysisOutcome<TPatch> = {
   item: PromptCardData;
+  error?: PromptAnalysisRunResult["error"];
   patch: TPatch | null;
   skipped: boolean;
   failed: boolean;
@@ -3729,7 +3747,11 @@ async function analyzePromptGroupBatch<TPatch>(
   groups: readonly PromptImageGroup[],
   shouldSkip: (group: PromptImageGroup) => boolean,
   isCanceled: () => boolean,
-  analyze: (item: PromptCardData) => Promise<TPatch | null>,
+  analyze: (item: PromptCardData) => Promise<{
+    patch: TPatch | null;
+    error?: PromptAnalysisRunResult["error"];
+    unchanged?: boolean;
+  }>,
 ): Promise<PromptGroupAnalysisOutcome<TPatch>[]> {
   return Promise.all(
     groups.map(async (group) => {
@@ -3742,11 +3764,11 @@ async function analyzePromptGroupBatch<TPatch>(
       }
 
       try {
-        const patch = await analyze(item);
+        const { patch, error, unchanged } = await analyze(item);
         if (isCanceled()) {
           return { item, patch: null, skipped: false, failed: false, canceled: true };
         }
-        return { item, patch, skipped: false, failed: !patch, canceled: false };
+        return { item, patch, error, skipped: unchanged === true, failed: !patch && !unchanged, canceled: false };
       } catch {
         return { item, patch: null, skipped: false, failed: true, canceled: false };
       }
@@ -4231,20 +4253,33 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
     logRendererStartupEvent("lexicon:clear-tags:done", { domain: "tags" });
   }
 
-  async function handleAnalyzeVisibleCategoryPromptGroups(options: { force?: boolean } = {}) {
+  async function handleAnalyzeVisibleCategoryPromptGroups(options: { force?: boolean; includeTags?: boolean } = {}) {
     const force = options.force === true;
-    const groupsToAnalyze = force ? categoryPromptGroups : visibleCategoryPromptGroups;
+    const includeTags = options.includeTags === true;
+    // Tags may be built from an empty tag library; category browsing keeps its visible scope.
+    const groupsToAnalyze = includeTags && isTagWorkspace
+      ? categoryPromptGroups
+      : force ? categoryPromptGroups : visibleCategoryPromptGroups;
+    const cancelRef = includeTags && isTagWorkspace ? tagAnalysisCancelRef : categoryAnalysisCancelRef;
+    const setProgress = (progress: CategoryAnalysisProgress) => {
+      const setter = includeTags && isTagWorkspace ? setTagAnalysisProgress : setCategoryAnalysisProgress;
+      setter({ ...progress, includeTags });
+    };
 
-    if (categoryAnalysisProgress?.status === "running" || groupsToAnalyze.length === 0) {
+    if (isBusy || categoryAnalysisProgress?.status === "running" || tagAnalysisProgress?.status === "running" || groupsToAnalyze.length === 0) {
       return;
     }
 
-    categoryAnalysisCancelRef.current = false;
-    setCategoryAnalysisProgress({
+    // A user-started batch retries the service even if an earlier batch stopped.
+    useLibraryStore.getState().clearAiAnalysisCircuit();
+    cancelRef.current = false;
+    setProgress({
       analyzed: 0,
       currentTitle: "",
       failed: 0,
-       message: t("准备分析 {count} 个提示词组。", { count: groupsToAnalyze.length }),
+       message: includeTags
+        ? t("准备同时分析 {count} 个提示词组的分类与标签。", { count: groupsToAnalyze.length })
+        : t("准备分析 {count} 个提示词组。", { count: groupsToAnalyze.length }),
       processed: 0,
       skipped: 0,
       status: "running",
@@ -4259,8 +4294,8 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
 
     const analysisBatchSize = 2;
     for (let batchStart = 0; batchStart < groupsToAnalyze.length; batchStart += analysisBatchSize) {
-      if (categoryAnalysisCancelRef.current) {
-        setCategoryAnalysisProgress({
+      if (cancelRef.current) {
+        setProgress({
           analyzed,
           currentTitle: "",
           failed,
@@ -4274,11 +4309,13 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
       }
 
       const batch = groupsToAnalyze.slice(batchStart, batchStart + analysisBatchSize);
-      setCategoryAnalysisProgress({
+      setProgress({
         analyzed,
         currentTitle: batch[0]?.primaryItem.title || t("未命名提示词"),
         failed,
-         message: t("正在并行分析 {count} 个提示词组...", { count: batch.length }),
+         message: includeTags
+          ? t("正在同时分析 {count} 个提示词组的分类与标签...", { count: batch.length })
+          : t("正在并行分析 {count} 个提示词组...", { count: batch.length }),
         processed,
         skipped,
         status: "running",
@@ -4288,13 +4325,14 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
       const outcomes = await analyzePromptGroupBatch(
         batch,
         (group) =>
-          (!force && !shouldAnalyzePromptGroupCategory(group)) ||
+          (!includeTags && !force && !shouldAnalyzePromptGroupCategory(group)) ||
           (isVideoMediaFile(group.primaryItem.imageFileName) && !group.primaryItem.prompt.trim()),
-        () => categoryAnalysisCancelRef.current,
+        () => cancelRef.current,
         async (item) => {
           const usePromptAnalysis = isVideoMediaFile(item.imageFileName);
           const result = await onAnalyzePrompt({
             target: usePromptAnalysis ? "prompt-category" : "image-category",
+            ...(includeTags ? { includeTags: true } : {}),
             title: usePromptAnalysis ? item.title : "",
             imageFileName: usePromptAnalysis ? undefined : item.imageFileName,
             prompt: usePromptAnalysis ? item.prompt : "",
@@ -4304,18 +4342,27 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
             knownCategories: photographyCategoryLabels,
             runInBackground: true,
           });
-          return buildPromptGroupCategoryPatch(
-            item,
-            result.analysis,
-            useLibraryStore.getState().categoryTaxonomy ?? categoryTaxonomy,
+          const patch = result.failed ? null : (includeTags ? buildPromptGroupCombinedPatch : buildPromptGroupCategoryPatch)(
+            item, result.analysis, useLibraryStore.getState().categoryTaxonomy ?? categoryTaxonomy,
           );
+          return {
+            patch,
+            unchanged: includeTags && !result.failed && !patch,
+            error: result.error,
+          };
         },
       );
 
       const patches = outcomes.flatMap((outcome) =>
         outcome.patch ? [{ itemId: outcome.item.id, patch: outcome.patch }] : [],
       );
-      const saved = await persistPromptGroupPatches(patches, onSaveItem, onSaveItemsBatch);
+      let saved: boolean;
+      try {
+        saved = await persistPromptGroupPatches(patches, onSaveItem, onSaveItemsBatch);
+      } catch (error) {
+        if (!includeTags) throw error;
+        saved = false;
+      }
       const batchSuccessCount = saved ? patches.length : 0;
       analyzed += batchSuccessCount;
       skipped += outcomes.filter((outcome) => outcome.skipped).length;
@@ -4336,22 +4383,34 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
         }
       }
 
-      if (useLibraryStore.getState().aiAnalysisCircuitOpen) {
-        setCategoryAnalysisProgress({
+      if (includeTags && !saved) {
+        setProgress({
+          analyzed, currentTitle: "", failed, processed, skipped,
+          message: t("分类与标签保存失败，已停止本轮分析。请检查本地目录后重试。"),
+          status: "failed", total: groupsToAnalyze.length,
+        });
+        return;
+      }
+
+      const analysisError = outcomes.find((outcome) => outcome.error)?.error;
+      if (analysisError || useLibraryStore.getState().aiAnalysisCircuitOpen) {
+        setProgress({
           analyzed,
           currentTitle: "",
           failed,
-           message: t("AI 连续请求失败，已停止本轮批量分析。"),
+          message: analysisError
+            ? t("AI 请求失败，已停止本轮分析：{message}", { message: t(analysisError.message) })
+            : t("AI 连续请求失败，已停止本轮批量分析。"),
           processed,
           skipped,
-          status: "completed",
+          status: "failed",
           total: groupsToAnalyze.length,
         });
         return;
       }
 
-      if (categoryAnalysisCancelRef.current || outcomes.some((outcome) => outcome.canceled)) {
-        setCategoryAnalysisProgress({
+      if (cancelRef.current || outcomes.some((outcome) => outcome.canceled)) {
+        setProgress({
           analyzed,
           currentTitle: "",
           failed,
@@ -4365,20 +4424,22 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
       }
 
       if (consecutiveFailures >= 3) {
-        setCategoryAnalysisProgress({
+        setProgress({
           analyzed,
           currentTitle: "",
           failed,
-           message: t("连续 {count} 组无有效分类，已停止。请检查或更换模型。", { count: consecutiveFailures }),
+           message: t(includeTags
+              ? "连续 {count} 组未能完成同时分析，已停止。请检查或更换模型。"
+              : "连续 {count} 组无有效分类，已停止。请检查或更换模型。", { count: consecutiveFailures }),
           processed,
           skipped,
-          status: "completed",
+          status: includeTags ? "failed" : "completed",
           total: groupsToAnalyze.length,
         });
         return;
       }
 
-      setCategoryAnalysisProgress({
+      setProgress({
         analyzed,
         currentTitle: batch.at(-1)?.primaryItem.title || "未命名提示词",
         failed,
@@ -4391,11 +4452,13 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
       await waitForInteractionFrame();
     }
 
-    setCategoryAnalysisProgress({
+    setProgress({
       analyzed,
       currentTitle: "",
       failed,
-       message: t("分析完成：更新 {analyzed} 个，跳过 {skipped} 个，失败 {failed} 个。", { analyzed, skipped, failed }),
+       message: t(includeTags
+          ? "分类与标签分析完成：更新 {analyzed} 个，跳过或无新增 {skipped} 个，失败 {failed} 个。"
+          : "分析完成：更新 {analyzed} 个，跳过 {skipped} 个，失败 {failed} 个。", { analyzed, skipped, failed }),
       processed: groupsToAnalyze.length,
       skipped,
       status: "completed",
@@ -4413,6 +4476,8 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
       return;
     }
 
+    // A user-started batch retries the service even if an earlier batch stopped.
+    useLibraryStore.getState().clearAiAnalysisCircuit();
     tagAnalysisCancelRef.current = false;
     setTagAnalysisProgress({
       analyzed: 0,
@@ -4477,7 +4542,10 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
             category: item.category,
             runInBackground: true,
           });
-          return buildPromptGroupTagPatch(item, result.analysis);
+          return {
+            patch: result.failed ? null : buildPromptGroupTagPatch(item, result.analysis),
+            error: result.error,
+          };
         },
       );
 
@@ -4500,6 +4568,23 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
         } else {
           consecutiveFailures += 1;
         }
+      }
+
+      const analysisError = outcomes.find((outcome) => outcome.error)?.error;
+      if (analysisError || useLibraryStore.getState().aiAnalysisCircuitOpen) {
+        setTagAnalysisProgress({
+          analyzed,
+          currentTitle: "",
+          failed,
+          message: analysisError
+            ? t("AI 请求失败，已停止本轮分析：{message}", { message: t(analysisError.message) })
+            : t("AI 连续请求失败，已停止本轮批量分析。"),
+          processed,
+          skipped,
+          status: "failed",
+          total: groupsToAnalyze.length,
+        });
+        return;
       }
 
       if (tagAnalysisCancelRef.current || outcomes.some((outcome) => outcome.canceled)) {
@@ -4844,19 +4929,31 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
           searchPlaceholder={t(meta.searchPlaceholder)}
           selectedCount={selectedCategoryPromptGroupCount}
           toolbarLeadingAction={
-            <Button
-              className="min-h-8 px-2.5 py-1.5 text-xs"
-              icon={<Sparkles size={14} />}
-              disabled={
-                isBusy ||
-                categoryAnalysisProgress?.status === "running" ||
-                visibleCategoryPromptGroups.length === 0 ||
-                analyzableCategoryPromptGroupCount === 0
-              }
-              onClick={() => void handleAnalyzeVisibleCategoryPromptGroups()}
-            >
-              {categoryAnalysisProgress?.status === "running" ? t("分析中") : t("AI分类")}
-            </Button>
+            <>
+              <Button
+                className="min-h-8 px-2.5 py-1.5 text-xs"
+                data-feature-guide="lexicon-combined-analysis"
+                icon={<Sparkles size={14} />}
+                disabled={isBusy || categoryAnalysisProgress?.status === "running" || visibleCategoryPromptGroups.length === 0}
+                title={t("同时补充当前分类结果的分类与标签，使用分类识别的模型；视频根据提示词分析。")}
+                onClick={() => void handleAnalyzeVisibleCategoryPromptGroups({ includeTags: true })}
+              >
+                {categoryAnalysisProgress?.status === "running" && categoryAnalysisProgress.includeTags ? t("分析中") : t("分类＋标签")}
+              </Button>
+              <Button
+                className="min-h-8 px-2.5 py-1.5 text-xs"
+                icon={<Sparkles size={14} />}
+                disabled={
+                  isBusy ||
+                  categoryAnalysisProgress?.status === "running" ||
+                  visibleCategoryPromptGroups.length === 0 ||
+                  analyzableCategoryPromptGroupCount === 0
+                }
+                onClick={() => void handleAnalyzeVisibleCategoryPromptGroups()}
+              >
+                {categoryAnalysisProgress?.status === "running" && !categoryAnalysisProgress.includeTags ? t("分析中") : t("AI分类")}
+              </Button>
+            </>
           }
           title={t(meta.title)}
           onAdd={() => {
@@ -4948,18 +5045,30 @@ const PromptLexiconWorkspace = memo(function PromptLexiconWorkspace({
           searchPlaceholder={t(meta.searchPlaceholder)}
           selectedCount={selectedTagPromptGroupCount}
           toolbarLeadingAction={
-            <Button
-              className="min-h-8 px-2.5 py-1.5 text-xs"
-              icon={<Sparkles size={14} />}
-              disabled={
-                isBusy ||
-                tagAnalysisProgress?.status === "running" ||
-                tagAnalysisPromptGroupCount === 0
-              }
-              onClick={() => void handleAnalyzeVisibleTagPromptGroups({ force: true })}
-            >
-              {tagAnalysisProgress?.status === "running" ? t("分析中") : t("AI标签")}
-            </Button>
+            <>
+              <Button
+                className="min-h-8 px-2.5 py-1.5 text-xs"
+                data-feature-guide="lexicon-combined-analysis"
+                icon={<Sparkles size={14} />}
+                disabled={isBusy || tagAnalysisProgress?.status === "running" || tagAnalysisPromptGroupCount === 0}
+                title={t("同时补充全部提示词组的分类与标签，使用分类识别的模型；视频根据提示词分析。")}
+                onClick={() => void handleAnalyzeVisibleCategoryPromptGroups({ includeTags: true })}
+              >
+                {tagAnalysisProgress?.status === "running" && tagAnalysisProgress.includeTags ? t("分析中") : t("分类＋标签")}
+              </Button>
+              <Button
+                className="min-h-8 px-2.5 py-1.5 text-xs"
+                icon={<Sparkles size={14} />}
+                disabled={
+                  isBusy ||
+                  tagAnalysisProgress?.status === "running" ||
+                  tagAnalysisPromptGroupCount === 0
+                }
+                onClick={() => void handleAnalyzeVisibleTagPromptGroups({ force: true })}
+              >
+                {tagAnalysisProgress?.status === "running" && !tagAnalysisProgress.includeTags ? t("分析中") : t("AI标签")}
+              </Button>
+            </>
           }
           toolbarExtra={
             <>
@@ -5245,7 +5354,6 @@ function LexiconSection({
       {isPageLayout && !hideScrollTopButton ? (
         <CardScrollTopButton
           className="fixed bottom-[calc(1.5rem+var(--app-window-gutter))] z-50 min-[1024px]:bottom-[calc(2.5rem+var(--app-window-gutter))] min-[1440px]:bottom-[calc(3rem+var(--app-window-gutter))]"
-          contentMaxWidth={lexiconShellMaxWidth}
           onClick={handleScrollToTop}
         />
       ) : null}
@@ -6027,7 +6135,7 @@ function CategoryPromptGroupExplorer({
 
         <div data-feature-guide="category-results" ref={contentScrollRef} className={contentClassName}>
           {analysisProgress ? (
-            <CategoryAnalysisProgressPanel progress={analysisProgress} onCancel={onCancelAnalysis} />
+            <CategoryAnalysisProgressPanel action="image-category" progress={analysisProgress} onCancel={onCancelAnalysis} />
           ) : null}
           <LexiconBatchToolbar
             totalCount={filteredPromptGroups.length}
@@ -6420,6 +6528,7 @@ function TagPromptGroupExplorer({
         <div data-feature-guide="tag-results" ref={contentScrollRef} className={contentClassName}>
           {analysisProgress ? (
             <CategoryAnalysisProgressPanel
+              action="image-tags"
               progress={analysisProgress}
                title={t("AI 标签分析")}
               onCancel={onCancelAnalysis}
@@ -6492,17 +6601,41 @@ function TagPromptGroupExplorer({
 }
 
 function CategoryAnalysisProgressPanel({
+  action,
   progress,
   title = "AI 分类分析",
   onCancel,
 }: {
+  action: "image-category" | "image-tags";
   progress: CategoryAnalysisProgress;
   title?: string;
   onCancel: () => void;
 }) {
   const { t } = useLocale();
+  const [showLocalModelNotice, setShowLocalModelNotice] = useState(false);
+  const aiSettings = useLibraryStore((state) => state.aiSettings);
+  const relatedActions = [action, action === "image-category" ? "prompt-category" : "prompt-tags"] as const;
+  const localModel = relatedActions.some((target) => {
+    const profileId = aiSettings.actionPreferences[target]?.profileId;
+    const profile = (profileId ? aiSettings.profiles.find((item) => item.id === profileId) : null) ??
+      aiSettings.profiles.find((item) => item.id === aiSettings.activeProfileId) ??
+      aiSettings.profiles[0];
+    return isLocalAiProvider(profile);
+  });
+  const panelTitle = t(progress.includeTags ? "分类与标签分析" : title);
   const progressRatio = progress.total > 0 ? Math.min(100, Math.round((progress.processed / progress.total) * 100)) : 0;
   const isRunning = progress.status === "running";
+
+  useEffect(() => {
+    if (!localModel || !isRunning) {
+      setShowLocalModelNotice(localModel && progress.status === "failed");
+      return;
+    }
+
+    setShowLocalModelNotice(true);
+    const timeoutId = window.setTimeout(() => setShowLocalModelNotice(false), 6000);
+    return () => window.clearTimeout(timeoutId);
+  }, [isRunning, localModel, progress.status]);
   const statusText =
     progress.status === "running" ? t("处理中") : progress.status === "canceled" ? t("已取消") : progress.status === "failed" ? t("操作失败") : progress.failed > 0 ? t("处理结束，存在失败项") : t("已完成");
   const poolStyle = {
@@ -6513,7 +6646,7 @@ function CategoryAnalysisProgressPanel({
 
   return (
     <section
-      aria-label={`${t(title)} ${t("进度")} ${progressRatio}%`}
+      aria-label={`${panelTitle} ${t("进度")} ${progressRatio}%`}
       aria-valuemax={100}
       aria-valuemin={0}
       aria-valuenow={progressRatio}
@@ -6525,14 +6658,7 @@ function CategoryAnalysisProgressPanel({
     >
       <span className="category-analysis-pool__water" />
       <span className="category-analysis-pool__surface" />
-      <span aria-hidden="true" className="category-analysis-pool__rain">
-        <span />
-        <span />
-        <span />
-        <span />
-        <span />
-        <span />
-      </span>
+      <CategoryAnalysisRain active={isRunning} />
 
       <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
         <div className="flex min-w-0 flex-1 gap-3">
@@ -6541,7 +6667,7 @@ function CategoryAnalysisProgressPanel({
               <span className="flex size-8 items-center justify-center rounded-md border border-capsule-sage-border bg-capsule-sage text-capsule-sage-foreground">
                 <Sparkles size={15} />
               </span>
-              <h4 className="text-sm font-semibold text-foreground">{title}</h4>
+              <h4 className="text-sm font-semibold text-foreground">{panelTitle}</h4>
               <span className="rounded-md border border-capsule-mist-border bg-capsule-mist px-2 py-0.5 text-xs text-capsule-mist-foreground">
                 {statusText}
               </span>
@@ -6553,6 +6679,11 @@ function CategoryAnalysisProgressPanel({
               {progress.message}
               {progress.currentTitle ? ` ${t("当前：{title}", { title: progress.currentTitle })}` : ""}
             </p>
+            {localModel && (showLocalModelNotice || progress.status === "failed") ? (
+              <p className="mt-2 rounded-md border border-capsule-mist-border bg-capsule-mist/70 px-3 py-2 text-xs leading-5 text-capsule-mist-foreground">
+                {t(LOCAL_AI_THINKING_NOTICE)}
+              </p>
+            ) : null}
             {isRunning ? <RotatingLoadingTip className="mt-2" kind="analysis" /> : null}
             <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-muted min-[760px]:grid-cols-4">
               <span>{t("进度")} {progress.processed}/{progress.total}</span>
@@ -8682,6 +8813,16 @@ function buildPromptGroupCategoryPatch(
     categorySource: "ai",
     categoryConfidence: 0.8,
   };
+}
+
+function buildPromptGroupCombinedPatch(
+  item: PromptCardData,
+  analysis: PromptAnalysisRunResult["analysis"],
+  taxonomy?: CategoryTaxonomy | null,
+): Partial<LibraryItem> | null {
+  const categoryPatch = buildPromptGroupCategoryPatch(item, analysis, taxonomy);
+  const tagPatch = buildPromptGroupTagPatch({ ...item, category: categoryPatch?.category ?? item.category }, analysis);
+  return categoryPatch || tagPatch ? { ...categoryPatch, ...tagPatch } : null;
 }
 
 function buildPromptGroupTagPatch(

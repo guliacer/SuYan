@@ -78,6 +78,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     steps: [
       { title: "从分类菜单定位", description: "左侧按分组和层级展示分类；选择分类后，右侧只显示该分类关联的提示词组。", target: '[data-feature-guide="category-menu"]' },
       { title: "搜索分类或作品", description: "在当前分类工作区搜索词条或提示词组，适合分类很多时快速定位。", target: '[data-feature-guide="lexicon-search"]' },
+      { title: "一次获取分类与标签", description: "点击“分类＋标签”，使用分类识别的服务和模型，一次分析当前分类结果并补充分类与标签；原有“AI分类”仍可单独使用。", target: '[data-feature-guide="lexicon-combined-analysis"]' },
       { title: "让 AI 继续归纳", description: "AI 分类会根据当前结果补充归属；没有意义或无法判断的内容会被跳过，不会强行生成分类。", target: '[data-feature-guide="lexicon-analysis"]' },
       { title: "维护分类库", description: "通过新增、导入、导出和清空分类整理词库；导入导出会保留层级与分类图像。", target: '[data-feature-guide="lexicon-import-export"]' },
       { title: "处理分类结果", description: "结果区支持批量选择、移出分类、打开详情以及继续调整单个作品的归属。", target: '[data-feature-guide="category-results"]' },
@@ -89,6 +90,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     steps: [
       { title: "从标签菜单定位", description: "左侧标签层级会把相近标签归到同一组；选择具体标签即可查看关联作品。", target: '[data-feature-guide="tag-menu"]' },
       { title: "搜索标签或提示词组", description: "搜索会限制当前标签结果，适合从大量标签中找到需要修正的内容。", target: '[data-feature-guide="lexicon-search"]' },
+      { title: "一次获取分类与标签", description: "点击“分类＋标签”，使用分类识别的服务和模型，一次分析全部提示词组并补充分类与标签；没有标签的素材也会纳入，原有“AI标签”仍可单独使用。", target: '[data-feature-guide="lexicon-combined-analysis"]' },
       { title: "使用 AI 标签分析", description: "AI 会优先复用已有标签知识和分组规则；不具备明确意义的词不会被随意变成标签。", target: '[data-feature-guide="lexicon-analysis"]' },
       { title: "导入或导出标签库", description: "标签库的名称、分组和封面可以通过导入导出维护，批量管理导出作品时也会携带对应库信息。", target: '[data-feature-guide="lexicon-import-export"]' },
       { title: "整理当前结果", description: "勾选提示词组后可以移出标签、打开详情或继续进行归纳整理，不会误删原始素材。", target: '[data-feature-guide="tag-results"]' },
@@ -166,7 +168,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
       { title: "拖动文本框调整画布高度", description: "把鼠标放到正向提示词文本框右下角，向上或向下拖动即可改变文本框高度；左侧参数区和右侧创作画布会同步调整到相同高度，方便长提示词和大图预览。", target: '[data-feature-guide="canvas-prompt-resize"]' },
       { title: "收起或展开参数区域", description: "点击创作区左上角的侧栏按钮，可以隐藏整个参数调整区域，让作品画布获得更大空间；收起后会保留一个图标，点击图标即可恢复原来的参数区域。", target: '[data-feature-guide="canvas-creation-panel-toggle"]' },
       { title: "编辑和添加参考图", description: "提示词操作区支持 AI 优化、复制、粘贴、撤销和清空；“添加参考图”可从文件或剪贴板带入视觉参考。", target: '[data-feature-guide="canvas-prompt-actions"]' },
-      { title: "集中调整生成参数", description: "比例、尺寸、质量、格式、透明背景和视频参数统一放在参数设置中，修改后会保留你的选择。", target: '[data-feature-guide="canvas-generation-settings"]' },
+      { title: "集中调整生成参数", description: "自动比例位于 1:1 下方，横版与竖版比例按列上下对齐；也可以选择 5:4、4:5 或单独的 21:9 超宽画幅。尺寸、质量和格式等设置也集中在这里。", target: '[data-feature-guide="canvas-generation-settings"]' },
       { title: "选择服务和模型", description: "当前配置会显示服务商与模型，打开后可切换可用模型；默认模型会按功能记住，下次直接定位到对应项。", target: '[data-feature-guide="canvas-model-config"]' },
       { title: "开始生成并决定归属", description: "生成按钮启动任务；旁边可以控制自动收录和完成提醒，生成后再决定是否导出到素材库。", target: '[data-feature-guide="canvas-generation-actions"]' },
       { title: "处理生成结果", description: "结果会在右侧画布中以最大可视效果展示；生成后可以预览、复制、导出、查看提示词或收录到素材库。", target: '[data-feature-guide="canvas-output"]' },
@@ -188,7 +190,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     intro: "在浏览器中的网页工具与本地素材库之间快速传递提示词和截图。",
     steps: [
       { title: "选择站点或添加网址", description: "先在站点目录选择工具，或输入并保存自己的网址；选择后网页会加载到下方工作区，站点切换不会修改本地素材。", target: '[data-feature-guide="web-assistant-directory"]' },
-      { title: "在网页与素材库之间传递内容", description: "网页加载后，顶部按钮可以复制、粘贴或清空提示词；保存会把当前截图和已读取的提示词带回素材库，便于继续整理。", target: '[data-feature-guide="web-assistant-actions"]' },
+      { title: "在网页与素材库之间传递内容", description: "网页加载后，有浏览历史时可用顶部返回按钮回到上一页，也可以复制、粘贴或清空提示词；保存会把当前截图和已读取的提示词带回素材库，便于继续整理。", target: '[data-feature-guide="web-assistant-actions"]' },
       { title: "选择浏览方式", description: "普通模式适合边看网页边操作；专注模式会扩大网页工作区；需要完整登录、上传或浏览器扩展能力时，使用系统浏览器打开。", target: '[data-feature-guide="web-assistant-view"]' },
     ],
   },
@@ -197,7 +199,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     intro: "在应用内浏览素言画廊的公开作品与提示词；网页内容直接从线上画廊加载。",
     steps: [
       { title: "浏览素言画廊", description: "画廊会在此处自动打开，可筛选并查看作品；切换其他模块再回来，会保留当前详情和滚动位置。“在素言中打开”导入成功后会切到素材浏览。", target: '[data-feature-guide="gallery-recommendations-view"]' },
-      { title: "刷新或在浏览器中打开", description: "页面未正常加载时可刷新；需要完整浏览器功能时，可在系统浏览器中打开同一画廊页面。", target: '[data-feature-guide="gallery-recommendations-actions"]' },
+      { title: "快捷登录与浏览画廊", description: "素言账号登录后，可在此点击快捷登录画廊；页面加载异常时可刷新，有浏览历史时可返回上一页，也可在系统浏览器打开。", target: '[data-feature-guide="gallery-recommendations-actions"]' },
     ],
   },
   aiSettings: {
@@ -245,21 +247,23 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     ],
   },
   logExport: {
-    title: "日志导出",
-    intro: "遇到登录、导入或生图异常时，导出脱敏日志可以帮助快速定位问题。",
+    title: "信息反馈",
+    intro: "遇到登录、导入或生图异常时，在这里整理脱敏日志并提交信息反馈，可以帮助快速定位问题。",
     steps: [
       { title: "筛选日志级别", description: "默认偏向错误信息，也可以扩大到警告、普通信息或全部调试日志；级别越详细，文件内容越多。", target: '[data-feature-guide="log-level-filter"]' },
       { title: "限定时间范围", description: "重现问题后优先导出今天或近 7 天，既方便定位也能减少无关日志。", target: '[data-feature-guide="log-time-range"]' },
       { title: "选择反馈格式", description: "TXT 适合快速阅读，ZIP 适合提交反馈；日志会经过脱敏处理，不包含密钥和密码。", target: '[data-feature-guide="log-export-format"]' },
-      { title: "导出或提交反馈", description: "先导出文件保存到本地，也可以直接进入 GitHub 反馈并附加生成的日志包。", target: '[data-feature-guide="log-export-actions"]' },
+      { title: "选择反馈渠道", description: "可以保存日志到本地，也可以进入 GitHub 或网页反馈；日志包会按渠道自动处理。", target: '[data-feature-guide="log-export-actions"]' },
     ],
   },
   account: {
     title: "账户",
-    intro: "账户引导同时覆盖登录、资料确认和多登录方式关联。授权后仍需确认资料，作品归属不会自动误切换。",
+    intro: "使用统一账号登录、管理账户安全并查看使用过的应用；账号切换保持各自的作品和备份归属。",
     steps: [
       { title: "选择自己的登录方式", description: "未登录时可用邮箱、Google、Linux.do、GitHub或设备验证码进入真实授权流程；密码在身份服务页面验证。", target: '[data-feature-guide="account-login-methods"], [data-feature-guide="account-profile"]' },
       { title: "登录后自动返回", description: "在身份服务页面完成邮箱或第三方验证后，回调会自动建立登录态；昵称与头像沿用统一账号资料，之后可在账号资料页修改。", target: '[data-feature-guide="account-profile"], [data-feature-guide="account-login-methods"]' },
+      { title: "核对账户安全状态", description: "查看当前账号的安全邮箱、验证状态和密码状态。在系统浏览器打开统一账户与安全后，先核对浏览器中的账号；首次设密无需原密码，返回素言会刷新状态。", target: '[data-feature-guide="account-security"], [data-feature-guide="account-login-methods"]' },
+      { title: "查看使用过的应用", description: "按应用查看首次记录和最近使用，区分当前授权、历史授权及已停用应用。退出当前应用只结束素言的登录态。", target: '[data-feature-guide="account-applications"], [data-feature-guide="account-login-methods"]' },
       { title: "关联多个登录方式", description: "已登录后在已绑定账号区域关联新的方式；关联只增加入口，不会替换当前账户，也不会把作品转给其他用户。", target: '[data-feature-guide="account-identities"], [data-feature-guide="account-login-methods"]' },
     ],
   },
@@ -274,11 +278,12 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
   },
   about: {
     title: "关于",
-    intro: "这里可以确认版本、查看主要能力、重新打开功能引导和检查更新。",
+    intro: "这里可以查看当前版本、软件功能介绍网址和最新版本更新日志，并通过检查更新或网盘入口获取新版本。",
     steps: [
       { title: "确认当前版本", description: "反馈问题或核对发布内容时，先查看软件名称和版本号。", target: '[data-feature-guide="about-version"]' },
-      { title: "查看功能与重新引导", description: "功能区可以展开版本能力摘要，也可以随时重新查看完整的页面功能引导。", target: '[data-feature-guide="about-features"]' },
-      { title: "检查更新并备份", description: "检查更新后如有新版本，升级前先打开 data 数据目录并复制备份，再进行升级。", target: '[data-feature-guide="about-update"]' },
+      { title: "访问项目介绍网址", description: "在关于窗口打开项目介绍网址，了解素言的功能与主要用法；首次欢迎引导中也提供了同一入口。", target: '[data-feature-guide="about-project"]' },
+      { title: "查看最新更新日志", description: "最新日志置顶展开，旧版本按倒序折叠；向下滚动并点击版本可查看历史改动。下方可重新查看功能引导。", target: '[data-feature-guide="about-features"]' },
+      { title: "检查更新或打开网盘", description: "点击“检查更新”后，可选择无依赖或完整依赖的安装版、便携版下载，自行安装到原软件目录。可跳过中间版本；发布页与网盘入口继续保留，百度链接携带提取码。", target: '[data-feature-guide="about-update"]' },
     ],
   },
   "voiceInput": {

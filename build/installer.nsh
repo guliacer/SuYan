@@ -45,12 +45,70 @@
 !macroend
 
 !ifndef BUILD_UNINSTALLER
+  !macro SuyanRunDataProtection mode
+    nsExec::ExecToStack /TIMEOUT=120000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\suyan-data-protection.ps1" -Mode ${mode} -Journal "$PLUGINSDIR\suyan-data-protection.txt" -InstallRoot "$INSTDIR" -PreviousInstall "$suyanPreviousInstall" -PreviousPerUserInstall "$suyanPreviousPerUserInstall"'
+    Pop $suyanDataExit
+    Pop $suyanDataOutput
+  !macroend
+
+  !macro customHeader
+    Var suyanPreviousInstall
+    Var suyanPreviousPerUserInstall
+    Var suyanDataExit
+    Var suyanDataOutput
+
+    ; This hidden section runs before electron-builder invokes the old uninstaller.
+    Section "-Protect existing SuYan data"
+      ${if} ${Silent}
+      ${andIf} $hasPerMachineInstallation == "1"
+      ${andIfNot} ${UAC_IsAdmin}
+        ; The elevated installer instance handles the actual upgrade.
+        Goto suyanDataSectionEnd
+      ${endif}
+      InitPluginsDir
+      File /oname=$PLUGINSDIR\suyan-data-protection.ps1 "${BUILD_RESOURCES_DIR}\installer-data-protection.ps1"
+      ReadRegStr $suyanPreviousInstall SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" InstallLocation
+      StrCpy $suyanPreviousPerUserInstall ""
+      ${if} $installMode == "all"
+      ${orIf} ${Silent}
+      ${andIf} $hasPerMachineInstallation == "1"
+        ReadRegStr $suyanPreviousInstall HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+        ReadRegStr $suyanPreviousPerUserInstall HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+      ${endif}
+      !insertmacro SuyanRunDataProtection protect
+      ${if} $suyanDataExit != "0"
+        MessageBox MB_ICONSTOP|MB_OK "安装已中止。请退出素言并检查旧目录中的数据。$\r$\n$suyanDataOutput" /SD IDOK
+        SetErrorLevel 3
+        Quit
+      ${endif}
+      suyanDataSectionEnd:
+    SectionEnd
+
+    Function .onGUIEnd
+      IfFileExists "$PLUGINSDIR\suyan-data-protection.txt" 0 +2
+      !insertmacro SuyanRestoreDataOnExit
+    FunctionEnd
+  !macroend
+
+  !macro SuyanRestoreDataOnExit
+    !insertmacro SuyanRunDataProtection restore
+  !macroend
+
   !macro customPageAfterChangeDir
     !define MUI_PAGE_HEADER_TEXT "正在把灵感一件件搬进来"
     !define MUI_PAGE_HEADER_SUBTEXT "请稍等，素言正在整理自己的小书架。"
   !macroend
 
   !macro customInstall
+    !insertmacro SuyanRunDataProtection restore
+    ${if} $suyanDataExit != "0"
+      MessageBox MB_ICONSTOP|MB_OK "资料恢复未完成。原数据保存在旧安装目录旁的 .suyan-upgrade-data 目录。$\r$\n$suyanDataOutput" /SD IDOK
+      SetErrorLevel 4
+      Quit
+    ${endif}
+    FileOpen $0 "$INSTDIR\.suyan-install-kind" w
+    FileWrite $0 "installer"
+    FileClose $0
     ; 安装页底部状态在文件复制完成后仍给出一条更有温度的反馈。
     FindWindow $0 "#32770" "" $HWNDPARENT
     GetDlgItem $0 $0 1000
@@ -58,6 +116,7 @@
   !macroend
 !else
   !macro customUnInstall
+    Delete "$INSTDIR\.suyan-install-kind"
     FindWindow $0 "#32770" "" $HWNDPARENT
     GetDlgItem $0 $0 1000
     SendMessage $0 ${WM_SETTEXT} 0 "STR:正在替素言收拾行李，请稍等。"

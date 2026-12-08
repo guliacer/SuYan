@@ -5,12 +5,53 @@ const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
 const { releaseArtifactName } = require("./release-editions.cjs");
 const { verifyReleaseEdition } = require("./verify-release-editions.cjs");
+const { generate: generateUpdateRelease } = require("./generate-update-release.cjs");
+const { resolveUpdateBaseUrl } = require("./update-release-target.cjs");
+const { retainCurrentRelease, removeBuildDirectory } = require("./release-retention.cjs");
 const projectRoot = path.resolve(__dirname, "..");
 
 async function fileHash(file) {
   const hash = crypto.createHash("sha256");
   for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
+}
+
+async function promoteDeliveryDirectory(source, destination) {
+  let lastError;
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    if (fs.existsSync(destination)) throw new Error("交付目录已存在，请勿覆盖已有发布产物。");
+    if (!fs.existsSync(source)) throw new Error("交付暂存目录不存在，请先核对打包结果。");
+    try {
+      fs.renameSync(source, destination);
+      return;
+    } catch (error) {
+      if (!["EPERM", "EBUSY", "EACCES"].includes(error.code) || fs.existsSync(destination) || !fs.existsSync(source)) throw error;
+      lastError = error;
+      if (attempt < 19) await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  // Some Windows volumes deny directory renames even after all file handles close.
+  // Copy into a newly created directory without replacing anything, and verify every file.
+  if (fs.existsSync(destination) || !fs.existsSync(source)) throw lastError;
+  fs.mkdirSync(destination);
+  async function copyVerified(from, to) {
+    for (const entry of fs.readdirSync(from, { withFileTypes: true })) {
+      const sourceFile = path.join(from, entry.name);
+      const targetFile = path.join(to, entry.name);
+      if (entry.isSymbolicLink()) throw new Error("交付文件不能包含符号链接。");
+      if (entry.isDirectory()) {
+        fs.mkdirSync(targetFile);
+        await copyVerified(sourceFile, targetFile);
+      } else if (entry.isFile()) {
+        fs.copyFileSync(sourceFile, targetFile, fs.constants.COPYFILE_EXCL);
+        if (await fileHash(sourceFile) !== await fileHash(targetFile)) throw new Error("交付文件复制校验失败：" + entry.name);
+      } else {
+        throw new Error("未知交付文件类型：" + entry.name);
+      }
+    }
+  }
+  await copyVerified(source, destination);
+  console.log("Directory rename unavailable; copied and verified final delivery.");
 }
 
 async function main() {
@@ -25,6 +66,7 @@ async function main() {
     throw new Error("请通过 SUYAN_COMPONENT_RELEASE_DIR 指定签名组件备份目录。");
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
+  const baseUrl = resolveUpdateBaseUrl();
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "Z");
   // Collection must select a real completed-build directory, not a path or junction outside release-next.
   if (collectDir) {
@@ -80,11 +122,12 @@ async function main() {
       artifacts.push({ name, file, bytes: fs.statSync(file).size, sha256: await fileHash(file) });
     }
   }
-  fs.mkdirSync(deliveryDir, { recursive: true });
-  for (const artifact of artifacts) fs.copyFileSync(artifact.file, path.join(deliveryDir, artifact.name));
-  fs.writeFileSync(path.join(deliveryDir, "SHA256SUMS.txt"), artifacts.map((a) => `${a.sha256}  ${a.name}`).join("\n") + "\n", "utf8");
-  fs.writeFileSync(path.join(deliveryDir, "verification.json"), JSON.stringify(verification, null, 2) + "\n", "utf8");
-  fs.writeFileSync(path.join(deliveryDir, "版本说明.txt"), [
+  const pendingDelivery = path.join(buildDir, "delivery");
+  fs.mkdirSync(pendingDelivery);
+  for (const artifact of artifacts) fs.copyFileSync(artifact.file, path.join(pendingDelivery, artifact.name));
+  fs.writeFileSync(path.join(pendingDelivery, "SHA256SUMS.txt"), artifacts.map((a) => `${a.sha256}  ${a.name}`).join("\n") + "\n", "utf8");
+  fs.writeFileSync(path.join(pendingDelivery, "verification.json"), JSON.stringify(verification, null, 2) + "\n", "utf8");
+  fs.writeFileSync(path.join(pendingDelivery, "版本说明.txt"), [
     `素言 v${pkg.version} / Windows x64 / ${new Date().toLocaleString("zh-CN")}`,
     "", "四个包均不携带作者的素材、账号、API 密钥、设置或日志。",
     "便携版：解压到可写目录后运行 素言.exe。安装版：运行 exe，按向导选择安装位置。",
@@ -96,8 +139,15 @@ async function main() {
     "", ...artifacts.map((a) => `${a.name}  ${(a.bytes / 1024 / 1024).toFixed(1)} MiB`),
     "", "SHA256SUMS.txt 用于校验下载是否完整。", "",
   ].join("\r\n"), "utf8");
-  console.log(JSON.stringify({ deliveryDir, buildDir, artifacts }, null, 2));
+  await generateUpdateRelease({ buildDir, deliveryDir: pendingDelivery, baseUrl });
+  fs.mkdirSync(deliveryRoot, { recursive: true });
+  if (fs.existsSync(deliveryDir)) throw new Error("交付目录已存在，请勿覆盖已有发布产物。");
+  await promoteDeliveryDirectory(pendingDelivery, deliveryDir);
+  // Only remove automatically created build stages after the four verified packages are durable.
+  const cleanup = { staging: collectDir ? "kept-explicit-collect-directory" : removeBuildDirectory(projectRoot, buildDir),
+    retention: await retainCurrentRelease(projectRoot) };
+  console.log(JSON.stringify({ deliveryDir, artifacts: artifacts.map(({ file, ...artifact }) => ({ ...artifact, file: path.join(deliveryDir, artifact.name) })), cleanup }, null, 2));
 }
 
-module.exports = { main };
+module.exports = { main, promoteDeliveryDirectory };
 if (require.main === module) main().catch((error) => { console.error(error); process.exitCode = 1; });

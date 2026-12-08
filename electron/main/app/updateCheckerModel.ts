@@ -1,3 +1,5 @@
+import { UPDATE_PACKAGE_OPTIONS, normalizeUpdateDownloads, updatePackageFileName, type AppUpdateDownload } from "../../shared/updateDownloads";
+
 export type AppUpdateStatus =
   | "up_to_date"
   | "update_available"
@@ -12,15 +14,21 @@ export type AppUpdateCheckData = {
   releaseUrl: string | null;
   publishedAt: string | null;
   message: string;
-  source: "github-api" | "github-atom" | "none";
+  source: "r2-manifest" | "github-api" | "github-atom" | "none";
+  channel?: "installer" | "portable";
+  downloads?: AppUpdateDownload[];
+  backupSources?: { baidu: { url: string; extractionCode: string | null }; quark: { url: string } };
+  releaseNotes?: string;
 };
 
 export type RemoteReleaseInfo = {
+  downloads?: AppUpdateDownload[];
   version: string;
   releaseName: string | null;
   releaseUrl: string;
   publishedAt: string | null;
   source: "github-api" | "github-atom";
+  releaseNotes?: string;
 };
 
 export const SUYAN_GITHUB_OWNER = "guliacer";
@@ -91,6 +99,7 @@ export function parseGithubLatestReleaseJson(payload: unknown): RemoteReleaseInf
     typeof record.published_at === "string" && record.published_at.trim().length > 0
       ? record.published_at.trim()
       : null;
+  const releaseNotes = typeof record.body === "string" ? record.body.trim().slice(0, 80000) : "";
 
   return {
     version: normalizeVersion(tagName),
@@ -98,6 +107,13 @@ export function parseGithubLatestReleaseJson(payload: unknown): RemoteReleaseInf
     releaseUrl: htmlUrl,
     publishedAt,
     source: "github-api",
+    downloads: normalizeUpdateDownloads(UPDATE_PACKAGE_OPTIONS.flatMap((option) => {
+      const fileName = updatePackageFileName(normalizeVersion(tagName), option);
+      const asset = Array.isArray(record.assets) ? record.assets.find((item: unknown) => item && typeof item === "object" && (item as Record<string, unknown>).name === fileName) as Record<string, unknown> | undefined : undefined;
+      if (!asset || asset.state !== "uploaded") return [];
+      return [{ ...option, fileName, url: asset.browser_download_url, bytes: asset.size, sha256: typeof asset.digest === "string" && /^sha256:[a-f0-9]{64}$/i.test(asset.digest) ? asset.digest.slice(7) : null }];
+    }), normalizeVersion(tagName)),
+    releaseNotes: releaseNotes || undefined,
   };
 }
 
@@ -113,12 +129,20 @@ export function parseGithubReleasesAtom(xml: string): RemoteReleaseInfo | null {
     try { version = tag ? normalizeVersion(decodeURIComponent(tag)) : extractVersionToken(title ?? ""); }
     catch { continue; }
     if (!version || !isStableReleaseVersion(version)) continue;
+    const notesMarkup = extractXmlTag(entry, "content") ?? extractXmlTag(entry, "summary");
+    const releaseNotes = notesMarkup
+      ?.replace(/<br\s*\/?\s*>/gi, "\n")
+      .replace(/<\/(?:p|div|li|h[1-6])\s*>/gi, "\n")
+      .replace(/<[^>]*>/g, "")
+      .replace(/&nbsp;/gi, " ")
+      .trim();
     const release: RemoteReleaseInfo = {
       version,
       releaseName: title,
       releaseUrl: link && /^https?:\/\//i.test(link) ? link : SUYAN_GITHUB_RELEASES_URL + "/tag/v" + version,
       publishedAt: updated,
       source: "github-atom",
+      releaseNotes: releaseNotes || undefined,
     };
     if (!latest || compareSemver(release.version, latest.version) > 0) latest = release;
   }
@@ -153,6 +177,8 @@ export function buildUpdateCheckResult(
       releaseName: release.releaseName,
       releaseUrl: release.releaseUrl,
       publishedAt: release.publishedAt,
+      releaseNotes: release.releaseNotes,
+      downloads: release.downloads,
       message: `发现新版本 v${release.version}，可前往 GitHub 下载。`,
       source: release.source,
     };
@@ -165,6 +191,8 @@ export function buildUpdateCheckResult(
     releaseName: release.releaseName,
     releaseUrl: release.releaseUrl,
     publishedAt: release.publishedAt,
+    releaseNotes: release.releaseNotes,
+    downloads: release.downloads,
     message: `当前已是最新版本 v${currentVersion}。`,
     source: release.source,
   };

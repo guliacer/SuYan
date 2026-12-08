@@ -10,6 +10,7 @@ import { warmLibraryItemThumbnails } from "./imageThumbnails";
 import { updateLibraryFile } from "./libraryStore";
 import { createExternalLibraryItem, isSupportedExternalMediaPath } from "./externalLibraryScanner";
 import { mapWithConcurrency } from "./asyncMap";
+import { refreshExternalMediaHealth } from "./externalMediaHealth";
 import { getAuthorInfo } from "../account/accountService";
 import { attributeLocalImports } from "./workAttribution";
 
@@ -24,6 +25,7 @@ export type ExternalLibraryReconcileResult = {
   importedCount: number;
   missingCount: number;
   renamedCount: number;
+  removedCount: number;
   importedItems: LibraryItem[];
 };
 
@@ -75,7 +77,7 @@ export async function reconcileExternalLibraryEvents(
     const storage = getRootStorage(item, root.id);
 
     if (storage) {
-      indexByRelativePath.set(storage.relativePath, index);
+      indexByRelativePath.set(relativePathKey(storage.relativePath), index);
     }
   });
 
@@ -92,7 +94,7 @@ export async function reconcileExternalLibraryEvents(
       continue;
     }
 
-    const itemIndex = indexByRelativePath.get(relativePath);
+    const itemIndex = indexByRelativePath.get(relativePathKey(relativePath));
 
     if (itemIndex === undefined) {
       continue;
@@ -132,7 +134,7 @@ export async function reconcileExternalLibraryEvents(
   const newFiles: AvailableFile[] = [];
 
   for (const file of availableFiles) {
-    const itemIndex = indexByRelativePath.get(file.relativePath);
+    const itemIndex = indexByRelativePath.get(relativePathKey(file.relativePath));
 
     if (itemIndex === undefined) {
       newFiles.push(file);
@@ -196,8 +198,8 @@ export async function reconcileExternalLibraryEvents(
       },
       updatedAt: now,
     };
-    indexByRelativePath.delete(storage.relativePath);
-    indexByRelativePath.set(file.relativePath, itemIndex);
+    indexByRelativePath.delete(relativePathKey(storage.relativePath));
+    indexByRelativePath.set(relativePathKey(file.relativePath), itemIndex);
     renamedFilePaths.add(file.absolutePath);
     changedCount += 1;
     missingCount = Math.max(0, missingCount - 1);
@@ -213,15 +215,28 @@ export async function reconcileExternalLibraryEvents(
   ).filter((item): item is LibraryItem => item !== null);
 
   changedCount += importedItems.length;
+  const candidateLibrary = changedCount > 0
+    ? { ...library, updatedAt: now, items: [...importedItems, ...items] }
+    : library;
+  // Match renames first, then recheck deletions against disk (including stale unlink events).
+  const removedItemIds = new Set(removedItemIndices.map((index) => items[index].id));
+  const reconciledLibrary = await refreshExternalMediaHealth(candidateLibrary, {
+    roots: [root],
+    itemIds: removedItemIds,
+  });
+  const removedCount = candidateLibrary.items.length - reconciledLibrary.items.length;
+  if (reconciledLibrary !== candidateLibrary) changedCount += Math.max(1, removedCount);
+  missingCount = reconciledLibrary.items.filter((item) => {
+    const storage = getRootStorage(item, root.id);
+    return storage?.status === "missing" && removedItemIds.has(item.id);
+  }).length;
   return {
-    library:
-      changedCount > 0
-        ? { ...library, updatedAt: now, items: [...importedItems, ...items] }
-        : library,
+    library: reconciledLibrary,
     changedCount,
     importedCount: importedItems.length,
     missingCount,
     renamedCount,
+    removedCount,
     importedItems,
   };
 }
@@ -251,6 +266,11 @@ function uniqueContainedMediaPaths(
   }
 
   return [...entries].map(([relativePath, absolutePath]) => ({ absolutePath, relativePath }));
+}
+
+function relativePathKey(relativePath: string): string {
+  const normalized = path.normalize(relativePath);
+  return process.platform === "win32" ? normalized.toLowerCase() : normalized;
 }
 
 function getRootStorage(item: LibraryItem, rootId: string): ExternalMediaStorage | null {
