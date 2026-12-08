@@ -15,8 +15,8 @@ import type {
 import { getFeedbackDeviceSecret } from "./feedbackStore";
 import { normalizeExternalUrl } from "../app/externalUrlPolicy";
 
-export const FEEDBACK_API_BASE_URL = "https://suyan.guliacer.dpdns.org/suyan/api/feedback/v1";
-export const FEEDBACK_WEB_BASE_URL = "https://suyan.guliacer.dpdns.org/suyan/feedback";
+export const FEEDBACK_API_BASE_URL = "https://suyan.guliacer.dpdns.org/api/feedback/v1";
+export const FEEDBACK_WEB_BASE_URL = "https://suyan.guliacer.dpdns.org/feedback";
 export const FEEDBACK_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_LOG_BYTES = 10 * 1024 * 1024;
 
