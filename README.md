@@ -16,6 +16,8 @@
 
 把效果图、视频、提示词、分类、标签和创作计划放在一起，方便查找、复用、整理与分享。
 
+**项目网站：** [https://suyan.guliacer.dpdns.org](https://suyan.guliacer.dpdns.org)
+
 [GitHub](https://github.com/guliacer/SuYan) · [功能](#功能) · [快速开始](#快速开始) · [更新日志](#更新日志) · [常见问题](#常见问题)
 
 **永久免费 · MIT 开源 · 软件本身不收费**

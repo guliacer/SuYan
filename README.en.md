@@ -16,6 +16,8 @@
 
 Keep artwork, videos, prompts, categories, tags, and creative plans together so they are easy to find, reuse, organize, and share.
 
+**Project website:** [https://suyan.guliacer.dpdns.org](https://suyan.guliacer.dpdns.org)
+
 [GitHub](https://github.com/guliacer/SuYan) · [Features](#features) · [Quick start](#quick-start) · [Changelog](#changelog) · [FAQ](#faq)
 
 **Free forever · MIT licensed · No paid activation**
