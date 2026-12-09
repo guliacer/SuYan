@@ -26,9 +26,9 @@ Keep artwork, videos, prompts, categories, tags, and creative plans together so 
 
 | Source | Available version | Notes |
 | --- | --- | --- |
-| [GitHub Release v0.4.6](https://github.com/guliacer/SuYan/releases/tag/v0.4.6) | `v0.4.6` | Current stable release; four Windows packages |
-| [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | All four `v0.4.6` packages | Extraction code: `bf8y` |
-| [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a) | All four `v0.4.6` packages | View and download directly |
+| [GitHub Release v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0) | `v0.5.0` | Current stable release; four Windows packages |
+| [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | All four `v0.5.0` packages | Extraction code: `bf8y` |
+| [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a) | All four `v0.5.0` packages | View and download directly |
 
 <br />
 
@@ -175,22 +175,22 @@ When the generation task finishes, SuYan sends a completion notification through
 
 ### Use a release build
 
-The current stable release is [v0.4.6](https://github.com/guliacer/SuYan/releases/tag/v0.4.6) (2026-12-01). See the [changelog](#changelog) for changes since the previous public release, v0.4.4.
+The current stable release is [v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0) (2026-12-09). See the [changelog](#changelog) for changes since the previous public release, v0.4.6.
 
 | Format | Without optional components | Full local components |
 | --- | --- | --- |
-| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Installer-lite.exe) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Installer-full.exe) |
-| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-lite.zip) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-full.zip) |
+| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-lite.exe) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-full.exe) |
+| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-lite.zip) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-full.zip) |
 
 - **Without optional components**: Includes the Electron, Sharp, and Rust Core components required to run the app. FFmpeg and NSFW components can be installed in the app when needed.
 - **Full local components**: Covers all six local dependency groups: FFmpeg, sharp/libvips, NSFW with ONNX Runtime, all 11 Real-CUGAN models, the complete Real-ESRGAN runtime and models, and sherpa-onnx with the smallest Zipformer 14M int8 speech model. Only `zipformer-14m-int8` is preinstalled; larger speech models remain optional downloads. Online image generation requires your own service configuration.
 
-Both mirrors have been updated with all four v0.4.6 packages:
+Both mirrors have been updated with all four v0.5.0 packages:
 
 - [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): choose the installer / portable format and component edition by filename.
 - [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA): extraction code `bf8y`; choose the matching version directory.
 
-GitHub uses English asset filenames while the mirrors retain Chinese names; the four application packages have identical contents and SHA-256 hashes. Use the checksum list provided by the download channel. For GitHub, verify downloads against [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
+GitHub uses English asset filenames while the mirrors retain Chinese names; the four application packages have identical contents and SHA-256 hashes. Use the checksum list provided by the download channel. For GitHub, verify downloads against [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
 
 Run the installer and choose an installation directory, or extract the portable ZIP to a writable directory and run `素言.exe`. The app creates local `data\` and `logs\` folders on first launch. Before upgrading, quit SuYan and copy the complete existing `data\` folder outside the application directory; restore it after upgrading as needed.
 
@@ -203,7 +203,7 @@ Run the installer and choose an installation directory, or extract the portable 
 
 ## Changelog
 
-### v0.5.0 (unreleased)
+### v0.5.0 (2026-12-09 / current stable release)
 
 Changes since `v0.4.6`:
 
@@ -215,7 +215,7 @@ Changes since `v0.4.6`:
 
 [Full release notes](docs/releases/v0.5.0.md).
 
-### v0.4.6 (2026-12-01 / current stable release)
+### v0.4.6 (2026-12-01 / previous stable release)
 
 Compared with the previous public release, `v0.4.4`, this version includes the unpublished 0.4.5 development work. See the [full release notes](docs/releases/v0.4.6.md) or [source comparison](https://github.com/guliacer/SuYan/compare/v0.4.4...v0.4.6).
 

@@ -26,9 +26,9 @@
 
 | 方式 | 可查看版本 | 说明 |
 | --- | --- | --- |
-| [GitHub Release v0.4.6](https://github.com/guliacer/SuYan/releases/tag/v0.4.6) | `v0.4.6` | 当前正式版本，提供四种 Windows 包 |
-| [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | `v0.4.6` 四版本镜像 | 提取码：`bf8y` |
-| [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a) | `v0.4.6` 四版本镜像 | 直接查看并下载 |
+| [GitHub Release v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0) | `v0.5.0` | 当前正式版本，提供四种 Windows 包 |
+| [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | `v0.5.0` 四版本镜像 | 提取码：`bf8y` |
+| [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a) | `v0.5.0` 四版本镜像 | 直接查看并下载 |
 
 <br />
 
@@ -176,22 +176,22 @@
 
 ### 使用发布包
 
-当前正式版为 [v0.4.6](https://github.com/guliacer/SuYan/releases/tag/v0.4.6)（2026-12-01），相较上一公开版 v0.4.4 的变化见[更新日志](#更新日志)。
+当前正式版为 [v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0)（2026-12-09），相较上一公开版 v0.4.6 的变化见[更新日志](#更新日志)。
 
 | 使用方式 | 无依赖版 | 完整依赖版 |
 | --- | --- | --- |
-| 安装版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Installer-lite.exe) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Installer-full.exe) |
-| 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-lite.zip) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-full.zip) |
+| 安装版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-lite.exe) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-full.exe) |
+| 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-lite.zip) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-full.zip) |
 
 - **无依赖版**：包含软件启动必需的 Electron、Sharp 和 Rust Core，不预装 FFmpeg、NSFW 等可选组件，可在软件中按需安装。
 - **完整依赖版**：包含六类本地依赖：FFmpeg、sharp/libvips、本地 NSFW（含 ONNX Runtime）、Real-CUGAN 全部 11 个模型、Real-ESRGAN 完整运行组件与全部模型、sherpa-onnx 运行时及最小 Zipformer 14M int8 语音模型。语音只预装 `zipformer-14m-int8`，更大的模型可按需安装；在线 AI 生图仍需自行配置服务。
 
-GitHub 下载较慢时，可使用已同步 v0.4.6 四种 Windows 包的网盘镜像：
+GitHub 下载较慢时，可使用已同步 v0.5.0 四种 Windows 包的网盘镜像：
 
 - [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a)：按文件名选择安装版 / 便携版和依赖版本。
 - [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA)：提取码 `bf8y`，选择对应的四版本目录。
 
-GitHub 附件使用英文文件名，网盘保留中文名；四个程序包内容及 SHA-256 完全一致。下载后可对照对应渠道随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。
+GitHub 附件使用英文文件名，网盘保留中文名；四个程序包内容及 SHA-256 完全一致。下载后可对照对应渠道随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。
 
 安装版按向导选择目录后启动；便携版解压到可写目录后运行 `素言.exe`。首次启动会在软件目录创建 `data\` 和 `logs\`。升级前请退出软件，将原目录中完整的 `data\` 文件夹复制到软件目录之外，升级后按需恢复。
 
@@ -204,7 +204,7 @@ GitHub 附件使用英文文件名，网盘保留中文名；四个程序包内�
 
 ## 更新日志
 
-### v0.5.0（待发布）
+### v0.5.0（2026-12-09 / 当前正式版）
 
 相较 `v0.4.6`，本版更新如下：
 
@@ -216,7 +216,7 @@ GitHub 附件使用英文文件名，网盘保留中文名；四个程序包内�
 
 [完整更新说明](docs/releases/v0.5.0.md)。
 
-### v0.4.6（2026-12-01 / 当前正式版）
+### v0.4.6（2026-12-01 / 历史版本）
 
 相较上一公开版 `v0.4.4`，本版整合未单独发布的 0.4.5 开发内容。查看[完整更新说明](docs/releases/v0.4.6.md)或[源码对比](https://github.com/guliacer/SuYan/compare/v0.4.4...v0.4.6)。
 

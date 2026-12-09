@@ -53,7 +53,7 @@ W:\提示词\.codex\rules\10-问题与解决方案记录.md
 安装版 / 便携版的用户数据必须在软件目录 `data\`（库为 `data\library\`），日志在 `logs\`。本地开发（`electron .`）与 `release\win-unpacked` 共用便携目录 `release\win-unpacked\data`，**不得**切到 `%APPDATA%\SuYan`（那是另一份旧库）。正式包升级若本地 `data\` 尚无库，才从旧 AppData 迁入；不得把 AppData 合并进已有便携 `data\`。见 `.codex/rules/08` R3、`07` R6、`09` R1。
 
 ## 版本隔离
-已发布版本及其标签、Release 保持冻结；`master` 承载当前开发迭代，本轮统一固定为 `v0.5.0`。历史开发分支的有效提交归并至 `master` 后再清理已合入分支，保留冻结分支与发布标签。后续迭代使用更高版本号，不回改已发布版本；详见 `docs/VERSIONING.md` 与 `.codex/rules/07-打包与交付规范.md` 的 R5。
+已发布版本及其标签、Release 保持冻结；`master` 承载当前开发迭代，`v0.5.0` 已作为当前正式版锁定并发布，后续修改在 `0.5.0` 基础上新增 `0.5.x` 小版本。历史开发分支的有效提交归并至 `master` 后再清理已合入分支，保留冻结分支与发布标签。后续迭代使用更高版本号，不回改已发布版本；详见 `docs/VERSIONING.md` 与 `.codex/rules/07-打包与交付规范.md` 的 R5。
 
 ## 交付打包要求
 后续每次修改项目代码后，必须在完成就近验证后自动执行 `pnpm package:win`。开发阶段该命令只更新 `release\win-unpacked\素言.exe` 与 `resources\app.asar`，不生成 NSIS 安装版或 Portable ZIP；交付说明中必须明确报告快速打包是否成功以及产物更新时间。准备推送 GitHub 或创建正式 Release 时，才执行 `pnpm package:win:release` 生成全量安装包和 ZIP。若打包失败，必须说明失败原因和下一步处理方式，不得只停留在 `pnpm build`。打包前确认 `package.json` version 高于已发布版本，产物不得覆盖旧版 Release 附件。
