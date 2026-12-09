@@ -184,7 +184,7 @@
 | 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-lite.zip) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-full.zip) |
 
 - **无依赖版**：包含软件启动必需的 Electron、Sharp 和 Rust Core，不预装 FFmpeg、NSFW 等可选组件，可在软件中按需安装。
-- **完整依赖版**：额外包含 FFmpeg 6.0-suyan.1、NSFW 1.0.0 模型及 ONNX Runtime 1.27.0，可离线使用对应的媒体处理和内容识别功能；语音与超分模型仍需按需安装，在线 AI 生图仍需自行配置服务。
+- **完整依赖版**：包含六类本地依赖：FFmpeg、sharp/libvips、本地 NSFW（含 ONNX Runtime）、Real-CUGAN 全部 11 个模型、Real-ESRGAN 完整运行组件与全部模型、sherpa-onnx 运行时及最小 Zipformer 14M int8 语音模型。语音只预装 `zipformer-14m-int8`，更大的模型可按需安装；在线 AI 生图仍需自行配置服务。
 
 GitHub 下载较慢时，可使用已同步 v0.4.6 四种 Windows 包的网盘镜像：
 
@@ -206,13 +206,13 @@ GitHub 附件使用英文文件名，网盘保留中文名；四个程序包内�
 
 ### v0.5.0（待发布）
 
-相较上一次 GitHub 正式发布的 `v0.4.6`：
+相较 `v0.4.6`，本版更新如下：
 
-- 画廊支持素言账号快捷登录与授权返回。
-- 画布新增 5:4、4:5 比例，优化比例选择。
-- 支持跨版本检测更新，自选四种 Windows 完整包下载安装。
-- 修正 ComfyUI 图片导入的信息优先级。
-- 更新日志支持倒序浏览与折叠历史版本，优化部分页面体验。
+- 官网入口与画廊账号：关于窗口和首次引导新增项目介绍入口，画廊支持素言账号登录与授权返回。
+- 账户与反馈：集中查看安全状态和应用记录、管理账户并按账号隔离备份；网页反馈自动附日志，收件箱展示回复与未读提示。
+- 素材分析与导入：新增分类与标签同时分析，并修正 ComfyUI 图片导入的元数据优先级。
+- 创作与本地模型：新增 5:4、4:5 画布比例，适配 KVMem、Strata 等引擎并将推理时限延长至 300 秒。
+- 更新与浏览体验：支持跨版本检查和四种 Windows 包选择，并优化更新日志、素材浏览与窗口布局。
 
 [完整更新说明](docs/releases/v0.5.0.md)。
 

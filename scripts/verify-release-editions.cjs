@@ -3,7 +3,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { createRequire } = require("node:module");
 const { execFileSync } = require("node:child_process");
-const { assertCleanReleaseData, walkFiles } = require("./release-editions.cjs");
+const { assertCleanReleaseData, walkFiles, assertFullDependencyInventory } = require("./release-editions.cjs");
 const { removeVerificationDirectory } = require("./release-retention.cjs");
 
 async function sha256(file) {
@@ -69,6 +69,8 @@ async function verifyReleaseEdition(projectRoot, outputDir, edition) {
         path.join(__dirname, "release-editions.cjs"), projectRoot, appRoot],
         { stdio: "inherit", windowsHide: true });
       const report = { name, edition, version: pkg.version, checkedFiles,
+        dependencyGroups: edition === "full" ? assertFullDependencyInventory(projectRoot, appRoot) : [],
+        speechModels: edition === "full" ? ["zipformer-14m-int8"] : [],
         componentFiles: componentFiles.length, sha256: await sha256(path.join(outputDir, name)),
         noPersonalData: true, archiveFilesMatchBuild: true, asarIntegrity: true,
         offlineComponentRuntime: edition === "full" ? "passed" : "not-bundled" };

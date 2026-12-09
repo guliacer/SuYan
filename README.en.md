@@ -183,7 +183,7 @@ The current stable release is [v0.4.6](https://github.com/guliacer/SuYan/release
 | Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-lite.zip) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.4.6/SuYan-v0.4.6-Portable-full.zip) |
 
 - **Without optional components**: Includes the Electron, Sharp, and Rust Core components required to run the app. FFmpeg and NSFW components can be installed in the app when needed.
-- **Full local components**: Also includes FFmpeg 6.0-suyan.1, the NSFW 1.0.0 model, and ONNX Runtime 1.27.0 for the corresponding offline media and content-rating features. Speech and upscaling models remain separate downloads; online image generation still requires your own service configuration.
+- **Full local components**: Covers all six local dependency groups: FFmpeg, sharp/libvips, NSFW with ONNX Runtime, all 11 Real-CUGAN models, the complete Real-ESRGAN runtime and models, and sherpa-onnx with the smallest Zipformer 14M int8 speech model. Only `zipformer-14m-int8` is preinstalled; larger speech models remain optional downloads. Online image generation requires your own service configuration.
 
 Both mirrors have been updated with all four v0.4.6 packages:
 
@@ -205,13 +205,13 @@ Run the installer and choose an installation directory, or extract the portable 
 
 ### v0.5.0 (unreleased)
 
-Compared with the previous GitHub release, `v0.4.6`:
+Changes since `v0.4.6`:
 
-- Sign in to Gallery with your SuYan account and return from authorization.
-- Add 5:4 and 4:5 canvas ratios and refine ratio selection.
-- Check for updates across versions and choose from four complete Windows packages.
-- Correct metadata priority when importing ComfyUI images.
-- Browse release history with older versions collapsed, with minor page refinements.
+- **Project and Gallery access**: Add the project site to About and first-run guidance, and support SuYan-account sign-in to Gallery with authorization return.
+- **Accounts and feedback**: Unify security and app records, browser account management, and account-isolated backups; attach logs to web feedback and show replies and unread status in the inbox.
+- **Analysis and imports**: Analyze categories and tags together, and correct ComfyUI image metadata import priority.
+- **Canvas and local inference**: Add 5:4 and 4:5 ratios, improve KVMem and Strata compatibility, and extend inference requests to 300 seconds.
+- **Updates and browsing**: Check across versions and choose from four Windows packages, with a more compact release history and refined browsing layouts.
 
 [Full release notes](docs/releases/v0.5.0.md).
 

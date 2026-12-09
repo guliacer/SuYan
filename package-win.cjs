@@ -44,20 +44,9 @@ const guliIdentityExpectedRedirectUri = "suyan://oauth/callback";
 // refresh_token 的前提，因此两者都纳入安装包配置的强制校验。
 const guliIdentityExpectedScopes = "openid email profile offline_access";
 const sensitiveConfigKeyPattern = /(?:^|_)(?:CLIENT_SECRET|SECRET|PASSWORD|TOKEN|API_KEY|PRIVATE_KEY|AUTHORIZATION|CREDENTIALS?)(?:_|$)/iu;
-const localBundledComponentIds = [
-  "ffmpeg",
-  "nsfw-runtime",
-  "upscale-cugan",
-  "upscale-realesrgan",
-  // 两个语音模型都随包安装，开箱即「已安装」，用户自己选用哪一个。
-  "asr-zipformer-14m-int8",
-  "asr-zipformer-ctc-zh-int8-2025",
-];
-// 语音模型的组件坐标，须与 electron/main/modules/asr/asrModelCatalog.ts 一致。
-const BUNDLED_ASR_COMPONENTS = [
-  { id: "asr-zipformer-14m-int8", version: "1.0.0", platform: "win32-x64" },
-  { id: "asr-zipformer-ctc-zh-int8-2025", version: "1.0.0", platform: "win32-x64" },
-];
+const { BUNDLED_ASR_COMPONENTS, FULL_DEPENDENCY_GROUPS } = require("./scripts/release-dependency-policy.cjs");
+// All six dependency groups, with only the smallest speech model in fresh packages.
+const localBundledComponentIds = FULL_DEPENDENCY_GROUPS.map((entry) => entry.componentId).filter(Boolean);
 const localBundledComponentSource = (componentId) => path.join(
   projectRoot,
   "release",
@@ -1806,11 +1795,7 @@ async function main() {
   // Signed third-party component files must remain byte-identical to their manifests.
   if (releaseEdition === "full") {
     bundledLocalComponents = await stageSignedReleaseComponents(projectRoot, stageDir, process.env.SUYAN_COMPONENT_RELEASE_DIR);
-    // Keep native component DLLs in a child process so the successful stage can be removed.
-    require("node:child_process").execFileSync(process.execPath, ["-e",
-      "require(process.argv[1]).checkBundledComponentRuntime(process.argv[2], process.argv[3]).catch(e => { console.error(e); process.exitCode = 1; });",
-      path.join(projectRoot, "scripts/release-editions.cjs"), projectRoot, stageDir],
-      { stdio: "inherit", windowsHide: true });
+
   }
   const releaseComponentFiles = releaseEdition ? walkFiles(path.join(stageDir, "data/components")) : [];
   if (removedStageMaps > 0) {
@@ -1830,6 +1815,13 @@ async function main() {
   copyPackage("sharp");
   copyPackage("uiohook-napi");
   assertVendorRuntimeDependencies();
+  if (releaseEdition === "full") {
+    // Keep native component DLLs in a child process so the successful stage can be removed.
+    require("node:child_process").execFileSync(process.execPath, ["-e",
+      "require(process.argv[1]).checkBundledComponentRuntime(process.argv[2], process.argv[3]).catch(e => { console.error(e); process.exitCode = 1; });",
+      path.join(projectRoot, "scripts/release-editions.cjs"), projectRoot, stageDir],
+      { stdio: "inherit", windowsHide: true });
+  }
   await createAppIcon();
   await prepareInstallerThemeStage();
 

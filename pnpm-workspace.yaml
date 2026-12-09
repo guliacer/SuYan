@@ -1,9 +1,13 @@
+packages:
+  - "."
 allowBuilds:
   electron: true
   electron-winstaller: false
   ffmpeg-static: true
   onnxruntime-node: true
   sharp: true
+  uiohook-napi: true
+  protobufjs: true
 verifyDepsBeforeRun: warn
 packageImportMethod: hardlink
 overrides:

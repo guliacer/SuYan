@@ -90,7 +90,7 @@ export function AccountSidebarEntry({ isCompact = false }: { isCompact?: boolean
         >
           <span className="relative flex size-7 shrink-0 items-center justify-center rounded-xl border border-chrome-border/70 bg-chrome-control/55">
             <UserAvatar size={24} user={user} />
-            {unreadFeedbackCount > 0 ? <span aria-label={t("有未读反馈回复")} className="absolute -right-1 -top-1 size-2.5 rounded-full bg-danger ring-2 ring-chrome" /> : null}
+            {unreadFeedbackCount > 0 ? <span aria-label={t("有未读反馈回复")} className="pointer-events-none absolute right-0 top-0 size-2 rounded-full bg-notification ring-2 ring-chrome-underlay" role="img" /> : null}
           </span>
           {!isCompact ? (
             <>
@@ -143,7 +143,7 @@ export function AccountSidebarEntry({ isCompact = false }: { isCompact?: boolean
       >
         <span className="relative flex size-7 shrink-0 items-center justify-center rounded-xl border border-chrome-border/70 bg-chrome-control/55">
           <AccountIcon className="size-4" />
-          {unreadFeedbackCount > 0 ? <span aria-label={t("有未读反馈回复")} className="absolute -right-1 -top-1 size-2.5 rounded-full bg-danger ring-2 ring-chrome" /> : null}
+          {unreadFeedbackCount > 0 ? <span aria-label={t("有未读反馈回复")} className="pointer-events-none absolute right-0 top-0 size-2 rounded-full bg-notification ring-2 ring-chrome-underlay" role="img" /> : null}
         </span>
         {!isCompact ? t("账户") : null}
       </button>

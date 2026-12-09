@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
-const { releaseArtifactName } = require("./release-editions.cjs");
+const { releaseArtifactName, verifyReleaseComponentSources } = require("./release-editions.cjs");
 const { verifyReleaseEdition } = require("./verify-release-editions.cjs");
 const { generate: generateUpdateRelease } = require("./generate-update-release.cjs");
 const { resolveUpdateBaseUrl } = require("./update-release-target.cjs");
@@ -80,6 +80,8 @@ async function main() {
   const deliveryRoot = path.join(projectRoot, "release", "素言-各个版本");
   const deliveryDir = path.join(deliveryRoot, "素言-v" + pkg.version);
   if (fs.existsSync(deliveryDir)) throw new Error("交付目录已存在，请勿覆盖已有发布产物。");
+  // Fail on any missing group or model before cleanup and the first package build.
+  verifyReleaseComponentSources(projectRoot, path.resolve(sourceDir));
   // Experience QA must pass before cleanup or creation of any release artifact.
   const experienceResult = spawnSync(process.execPath, [path.join(__dirname, "check-release-experience.cjs")], {
     cwd: projectRoot, stdio: "inherit", windowsHide: true,
@@ -131,9 +133,10 @@ async function main() {
     `素言 v${pkg.version} / Windows x64 / ${new Date().toLocaleString("zh-CN")}`,
     "", "四个包均不携带作者的素材、账号、API 密钥、设置或日志。",
     "便携版：解压到可写目录后运行 素言.exe。安装版：运行 exe，按向导选择安装位置。",
-    "无依赖版：保留 Electron、Sharp、Rust Core 等软件必需运行组件；不包含 FFmpeg 和 NSFW 可选组件，可在软件中按需安装。",
-    "完整依赖版：包含已验签的 FFmpeg 6.0-suyan.1、NSFW 1.0.0 模型、ONNX Runtime 1.27.0，可离线使用本地媒体处理与 NSFW 识别。",
-    "完整依赖位于 data/components；该目录是公共运行组件，并非个人数据。",
+    "无依赖版：保留 Electron、sharp/libvips、Rust Core 等软件必需运行组件；FFmpeg、NSFW、超分和语音模型可在软件中按需安装。",
+    "完整依赖版：六类依赖齐全，包括 FFmpeg、sharp/libvips、本地 NSFW（含 ONNX Runtime）、Real-CUGAN 全部 11 个模型、Real-ESRGAN 完整运行组件与全部模型、sherpa-onnx 运行时及最小 Zipformer 14M int8 语音模型。",
+    "语音只预装 zipformer-14m-int8；更大的语音模型由用户在软件中按需安装。",
+    "可选依赖位于 data/components；sharp 与语音运行时随应用内置。组件目录只含公共运行文件。",
     "AI 在线生成及账号登录仍需联网，完整依赖版不包含在线生图模型或 API 额度。",
     "首次使用会创建本地 data 和 logs。升级到原软件目录会保留用户原有数据；无数据不表示清除旧安装数据。",
     "", ...artifacts.map((a) => `${a.name}  ${(a.bytes / 1024 / 1024).toFixed(1)} MiB`),

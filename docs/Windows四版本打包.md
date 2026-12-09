@@ -10,7 +10,7 @@
 pnpm cleanup:version-artifacts -- --dry-run
 ```
 
-先准备签名组件备份目录，其中包含 `6.0-suyan.1/` 与 `nsfw-1.0.0-signed/`，每个目录都有 manifest.json、manifest.json.sig 和对应 ZIP。
+先准备公共依赖源目录：`6.0-suyan.1/`、`nsfw-1.0.0-signed/`、`asr-zipformer-14m-int8/` 均含 manifest.json、manifest.json.sig 和对应 ZIP；`upscale-cugan/models/` 含当前清单全部 11 个 ONNX 文件；`upscale-realesrgan/` 含官方 `realesrgan-ncnn-vulkan-20220424-windows.zip`。构建前逐一校验，漏项立即中止。
 
 ```powershell
 $env:SUYAN_COMPONENT_RELEASE_DIR = '完整签名组件备份目录的绝对路径'
@@ -19,9 +19,9 @@ pnpm package:win:editions
 
 输出固定位于 `release/素言-各个版本/素言-v版本/`，这个版本目录就是可直接上传到百度网盘或夸克网盘的完整文件夹。目录内直接放四个 Windows 包，以及 `verification.json`、`版本说明.txt` 和 `SHA256SUMS.txt`；四个包均采用 `素言-v版本-便携版或安装版-无依赖或完整依赖` 命名。版本目录已存在时脚本会中止，不覆盖已有交付物；构建中间目录仍使用唯一目录，不触碰日常软件数据。
 
-完整依赖从已签名公共备份解压，校验签名、平台、版本、归档和所有文件哈希，仅打入 `data/components`；不读取整个日常 data 目录。FFmpeg 执行与 ONNX 模型 CPU 推理都须通过。用户数据与非白名单组件混入时中止。
+FFmpeg、NSFW 和最小语音模型从已签名公共组件解压，校验签名、平台、版本、归档和逐文件哈希；两个超分按应用清单固定 SHA-256 从本地已下载源安装到全新 `data/components`，不读取整个日常 data 目录。Real-ESRGAN 仅保留执行程序、必需运行 DLL、全部模型配置及运行清单；演示图片、视频、README 和调试 DLL 一律不进入发行包。六类依赖均须通过成品运行检查，用户数据与非白名单组件混入时中止。
 
-“无依赖”指无可选扩展组件，仍含启动必需的 Electron、Sharp 和 Rust Core；“完整依赖”指 FFmpeg、NSFW 模型和 ONNX Runtime，不包括在线 AI 生图服务、个人 API 设置。第三方组件保留签名原始内容（包括许可文件），应用源码仍混淆并移除 source map。
+“无依赖”指无可选扩展组件，仍含启动必需的 Electron、sharp/libvips 和 Rust Core。“完整依赖”固定覆盖六类：FFmpeg、sharp/libvips、本地 NSFW（含 ONNX Runtime）、Real-CUGAN 全部 11 个模型、Real-ESRGAN 完整运行组件及全部 5 种模型配置、sherpa-onnx 运行时及最小 Zipformer 14M int8 语音模型。语音只预装 `zipformer-14m-int8`，大模型按需下载。此范围适用于后续每次打包，见 `.codex/rules/07` R16；不包含在线 AI 生图服务、个人 API 设置。第三方组件保留签名原始内容（包括许可文件），应用源码仍混淆并移除 source map。
 
 交付前需解包 ZIP 与 NSIS 内部应用归档，检查组件清单和哈希、无用户数据及完整依赖离线推理。无数据描述的是发行包内容，覆盖安装仍保留用户原有 data/logs。
 
