@@ -649,7 +649,9 @@ const translations: Record<string, string> = {
 const additionalTranslations: Record<string, string> = {
   "投稿": "Submit",
   "投稿中…": "Submitting…",
-  "已提交画廊审核。": "Submitted to Gallery for review.",
+  "已提交画廊，等待审核。": "Submitted to the Gallery and awaiting review.",
+  "已发布到画廊，无需审核。": "Published to the Gallery without review.",
+  "投稿结果暂未确认，请先到画廊查看，避免重复投稿。": "Submission status could not be confirmed. Check the Gallery before submitting again.",
   "申请投稿资格": "Apply for submission access",
   "请填写投稿标题，提示词可以留空。": "Enter a title to submit; prompts are optional.",
   "请输入标题": "Enter a title",

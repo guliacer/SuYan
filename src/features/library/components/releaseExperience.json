@@ -1,73 +1,20 @@
 {
   "schemaVersion": 1,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "updatedGuideIds": [
-    "about",
-    "account",
-    "categoryLexicon",
-    "tagLexicon"
+    "promptDetail"
   ],
   "highlights": [
     {
-      "id": "product-introduction-site",
+      "id": "gallery-submission-status",
       "icon": "image",
-      "title": "素言项目介绍网站",
-      "description": "在关于窗口查看并打开项目介绍网站；首次欢迎引导也提供入口，便于了解软件功能与主要用法。",
+      "title": "画廊投稿状态准确反馈",
+      "description": "成功提示与服务端实际审核结果一致：普通投稿显示等待审核；管理员和已获免审核权限的用户显示已发布，无需审核。",
       "guideIds": [
-        "about"
+        "promptDetail"
       ],
       "requiredTargets": [
-        "about-project"
-      ]
-    },
-    {
-      "id": "full-package-downloads",
-      "icon": "sliders",
-      "title": "四种完整包下载",
-      "description": "检查最新版本后，自选无依赖或完整依赖的安装版、便携版，下载后自行安装。",
-      "guideIds": [
-        "about"
-      ],
-      "requiredTargets": [
-        "about-update"
-      ]
-    },
-    {
-      "id": "release-history",
-      "icon": "sliders",
-      "title": "历史更新日志",
-      "description": "最新日志置顶展开，旧版本倒序折叠，可向下滚动并按需展开查看。",
-      "guideIds": [
-        "about"
-      ],
-      "requiredTargets": [
-        "about-features"
-      ]
-    },
-    {
-      "id": "identity-account-center",
-      "icon": "sliders",
-      "title": "统一账户安全与应用记录",
-      "description": "查看安全邮箱、密码状态与使用过的应用，进入统一账户中心并在返回后更新状态。",
-      "guideIds": [
-        "account"
-      ],
-      "requiredTargets": [
-        "account-security",
-        "account-applications"
-      ]
-    },
-    {
-      "id": "combined-category-tags",
-      "icon": "sliders",
-      "title": "分类与标签同时分析",
-      "description": "分类浏览和标签浏览新增“分类＋标签”按钮，一次识别图像即可同时补充分类与标签，原有单独分析按钮继续保留。",
-      "guideIds": [
-        "categoryLexicon",
-        "tagLexicon"
-      ],
-      "requiredTargets": [
-        "lexicon-combined-analysis"
+        "gallery-submission"
       ]
     }
   ]

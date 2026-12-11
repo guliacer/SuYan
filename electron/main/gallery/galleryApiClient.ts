@@ -204,7 +204,10 @@ export async function submitCurrentLibraryItemToGallery(value: unknown): Promise
     try {
       response = await net.fetch(GALLERY_DESKTOP_SUBMISSION_URL, {
         method: "POST",
-        headers: { Authorization: "Bearer " + session.accessToken },
+        headers: {
+          Authorization: "Bearer " + session.accessToken,
+          "X-SuYan-Submission-Status": "actual",
+        },
         credentials: "omit",
         redirect: "error",
         body: form,

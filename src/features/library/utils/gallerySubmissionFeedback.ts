@@ -21,7 +21,7 @@ export const gallerySubmissionErrorMessages = {
   GALLERY_NETWORK_ERROR: "画廊连接失败，请检查网络后重试。",
   GALLERY_TIMEOUT: "投稿请求超时，请在画廊确认是否已收到。",
   GALLERY_API_UNAVAILABLE: "画廊投稿接口尚未开放，请稍后重试。",
-  GALLERY_RESPONSE_INVALID: "画廊返回内容无效，请稍后重试。",
+  GALLERY_RESPONSE_INVALID: "投稿结果暂未确认，请先到画廊查看，避免重复投稿。",
   GALLERY_SUBMISSION_FAILED: "投稿失败，请稍后重试。",
   GALLERY_SUBMISSION_IN_PROGRESS: "当前效果图正在投稿，请等待完成。",
 } as const;

@@ -123,7 +123,7 @@ export type GallerySubmissionInput = {
 
 export type GallerySubmissionResult = {
   submissionId: string;
-  status: "pending";
+  status: "pending" | "published";
 };
 
 export type VoiceInputShortcutPreferences = {

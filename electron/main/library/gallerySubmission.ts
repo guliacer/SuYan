@@ -90,9 +90,16 @@ export function parseGallerySubmissionResponse(status: number, value: unknown): 
   if (!isRecord(value) || value.ok !== true || !isRecord(value.data)) {
     throw gallerySubmissionError(GALLERY_ERROR_CODES.RESPONSE_INVALID);
   }
-  const { submissionId, status: submissionStatus } = value.data;
-  if (typeof submissionId !== "string" || !submissionId.trim() || submissionId.length > 128 || submissionStatus !== "pending") {
+  const { submissionId, status: submissionStatus, workStatus } = value.data;
+  if (typeof submissionId !== "string" || !submissionId.trim() || submissionId.length > 128) {
     throw gallerySubmissionError(GALLERY_ERROR_CODES.RESPONSE_INVALID);
   }
-  return { submissionId, status: "pending" };
+  if (submissionStatus === "published") {
+    if (workStatus !== undefined) throw gallerySubmissionError(GALLERY_ERROR_CODES.RESPONSE_INVALID);
+    return { submissionId, status: "published" };
+  }
+  if (submissionStatus !== "pending" || (workStatus !== undefined && workStatus !== "published")) {
+    throw gallerySubmissionError(GALLERY_ERROR_CODES.RESPONSE_INVALID);
+  }
+  return { submissionId, status: workStatus === "published" ? "published" : "pending" };
 }

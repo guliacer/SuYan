@@ -337,7 +337,7 @@ export function PromptDetailDialog({
   const [isAuthorHidden, setIsAuthorHidden] = useState(false);
   const accountUser = useAccountStore(state => state.user);
   const [isSubmittingToGallery, setIsSubmittingToGallery] = useState(false);
-  const [gallerySubmissionFeedback, setGallerySubmissionFeedback] = useState<{ ok: true } | { ok: false; code: string } | null>(null);
+  const [gallerySubmissionFeedback, setGallerySubmissionFeedback] = useState<{ ok: true; status: GallerySubmissionResult["status"] } | { ok: false; code: string } | null>(null);
   const [gallerySubmissionGuardNotice, setGallerySubmissionGuardNotice] = useState<string | null>(null);
   const [isGalleryImageTooLargeOpen, setIsGalleryImageTooLargeOpen] = useState(false);
   const [galleryCompressionError, setGalleryCompressionError] = useState<string | null>(null);
@@ -374,7 +374,7 @@ export function PromptDetailDialog({
       });
       if (galleryMountedRef.current) {
         if (result.ok) {
-          setGallerySubmissionFeedback({ ok: true });
+          setGallerySubmissionFeedback({ ok: true, status: result.data.status });
         } else if (["GALLERY_DUPLICATE_SUBMISSION", "GALLERY_SUBMISSION_COOLDOWN", "GALLERY_SUBMISSION_PENDING", "GALLERY_SUBMISSION_GUARD_UNAVAILABLE"].includes(result.error.code)) {
           setGallerySubmissionFeedback(null);
           setGallerySubmissionGuardNotice(result.error.code);
@@ -2930,7 +2930,7 @@ export function PromptDetailDialog({
                 "col-span-full text-xs leading-5 " + (gallerySubmissionFeedback.ok ? "text-primary" : "text-danger")
               }>
                 {gallerySubmissionFeedback.ok
-                  ? t("已提交画廊审核。")
+                  ? t(gallerySubmissionFeedback.status === "published" ? "已发布到画廊，无需审核。" : "已提交画廊，等待审核。")
                   : t(getGallerySubmissionErrorMessage(gallerySubmissionFeedback.code))}
                 {!gallerySubmissionFeedback.ok && gallerySubmissionFeedback.code === "GALLERY_CONTRIBUTOR_REQUIRED" ? (
                   <button

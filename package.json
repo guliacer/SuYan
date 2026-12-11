@@ -1,6 +1,6 @@
 {
   "name": "suyan",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": false,
   "author": {
     "name": "guliacer",
@@ -34,7 +34,8 @@
     "check:empty-shell": "node scripts/check-empty-shell.cjs",
     "check:release-notes": "node scripts/check-release-notes.cjs",
     "check:release-notes:remote": "node scripts/check-release-notes.cjs --remote",
-    "check:release-experience": "node scripts/check-release-experience.cjs"
+    "check:release-experience": "node scripts/check-release-experience.cjs",
+    "test:gallery-submission": "node scripts/test-gallery-submission.cjs"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

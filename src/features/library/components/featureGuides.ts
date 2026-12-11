@@ -68,7 +68,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
       { title: "添加参考图", description: "点击提示词工具栏中的图片加号，可以从本地文件或剪贴板添加参考图；添加后可在提示词区域预览和管理。视频素材不提供此入口。", target: '[data-feature-guide="prompt-detail-reference-image"], [data-feature-guide="prompt-detail-prompt-actions"]' },
       { title: "使用提示词工具栏", description: "提示词标题右侧可以切换中文或英文版本、翻译、编辑、撤销修改、AI 优化提示词和进行图像反推；部分按钮会根据当前素材状态启用或禁用。", target: '[data-feature-guide="prompt-detail-prompt-actions"]' },
       { title: "查看和处理提示词", description: "这里可以查看正向提示词与负向提示词，编辑内容并管理参考图；分析结果出现后，还可以查看模型、参数和标签等结构化信息。", target: '[data-feature-guide="prompt-detail-prompt"]' },
-      { title: "投稿当前效果图", description: "登录后使用投稿按钮，只发送当前效果图和编辑中的标题、提示词与负向提示词，不导出分享包；画廊接口与投稿资格开通后进入审核。", target: '[data-feature-guide="gallery-submission"]' },
+      { title: "按审核结果反馈画廊投稿", description: "投稿后根据画廊服务端实际结果分别显示等待审核或已直接发布；管理员和获得免审核权限的用户发布后立即可见，普通投稿者仍进入审核。", target: '[data-feature-guide="gallery-submission"]' },
       { title: "继续使用作品", description: "底部可以分享作品、复制提示词，或把提示词直接传送到创作画布；这些操作不会改变原始提示词内容。", target: '[data-feature-guide="prompt-detail-actions"]' },
     ],
   },
