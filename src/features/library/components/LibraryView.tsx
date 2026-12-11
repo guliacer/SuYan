@@ -2197,6 +2197,7 @@ export function LibraryView() {
     const nextRandomSeed = mode === "random" ? randomSeed + 1 : randomSeed;
 
     setSortMode(mode);
+    if (mode === "nsfw") setSortDirection("desc");
 
     if (mode === "random") {
       setRandomSeed(nextRandomSeed);
@@ -2204,6 +2205,7 @@ export function LibraryView() {
 
     void saveMaterialBrowserSettings({
       materialBrowserSortMode: mode,
+      ...(mode === "nsfw" ? { materialBrowserSortDirection: "desc" as const } : {}),
       materialBrowserRandomSeed: nextRandomSeed,
     });
     }, [randomSeed, saveMaterialBrowserSettings]);
@@ -9543,6 +9545,7 @@ const sortModeOptions: SortModeOption[] = [
   { label: "导入时间", value: "importedAt", icon: <Download size={15} /> },
   { label: "修改时间", value: "updatedAt", icon: <Pencil size={15} /> },
   { label: "图片尺寸", value: "imageSize", icon: <ImageIcon size={15} /> },
+  { label: "NSFW", value: "nsfw", icon: <Shield size={15} /> },
   { label: "随机排列", value: "random", icon: <RefreshCw size={15} /> },
 ];
 
@@ -9593,6 +9596,7 @@ function SortControlPanel({
             />
           ))}
         </SortOptionGroup>
+        {sortMode === "nsfw" ? <p className="px-2.5 pt-2 text-xs leading-5 text-muted">{t(sortDirection === "desc" ? "NSFW 优先，未分级素材排在最后。" : "正常素材优先，未分级素材排在最后。")}</p> : null}
 
         <div className="my-2 border-t border-border/70" />
 

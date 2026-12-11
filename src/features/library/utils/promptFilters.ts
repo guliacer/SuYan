@@ -231,7 +231,8 @@ export function filterPromptCards(cards: PromptCardData[], options: PromptFilter
     options.randomSeed,
   );
 
-  return pinPromptCards(prioritizeMissingMediaStatusItems(sortedCards), options.pinnedItemIds);
+  const orderedCards = options.sortMode === "nsfw" ? sortedCards : prioritizeMissingMediaStatusItems(sortedCards);
+  return pinPromptCards(orderedCards, options.pinnedItemIds);
 }
 
 function buildPromptSearchText(input: {
@@ -445,6 +446,12 @@ export function sortPromptCards(
   }
 
   return [...cards].sort((first, second) => {
+    // Ungraded media stays at the end in either direction.
+    if (sortMode === "nsfw") {
+      const firstUnknown = normalizeNsfwRating(first.nsfwRating) === "unknown";
+      const secondUnknown = normalizeNsfwRating(second.nsfwRating) === "unknown";
+      if (firstUnknown !== secondUnknown) return firstUnknown ? 1 : -1;
+    }
     const firstValue = getPromptSortValue(first, sortMode, imageSizeById);
     const secondValue = getPromptSortValue(second, sortMode, imageSizeById);
     const result = sortDirection === "asc" ? firstValue - secondValue : secondValue - firstValue;
@@ -492,6 +499,10 @@ function getPromptSortValue(
 
   if (sortMode === "imageSize") {
     return imageSizeById.get(card.id) ?? 0;
+  }
+
+  if (sortMode === "nsfw") {
+    return normalizeNsfwRating(card.nsfwRating) === "nsfw" ? 1 : 0;
   }
 
   return card.createdAt;

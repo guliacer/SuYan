@@ -631,7 +631,7 @@ function isMaterialBrowserGalleryMode(input: unknown): input is MaterialBrowserG
 }
 
 function isMaterialBrowserSortMode(input: unknown): input is MaterialBrowserSortMode {
-  return input === "importedAt" || input === "updatedAt" || input === "imageSize" || input === "random";
+  return input === "importedAt" || input === "updatedAt" || input === "imageSize" || input === "nsfw" || input === "random";
 }
 
 function isMaterialBrowserSortDirection(input: unknown): input is MaterialBrowserSortDirection {

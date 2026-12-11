@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCopy,
   ClipboardPaste,
   Copy,
   Download,
@@ -138,6 +139,18 @@ type CanvasViewProps = {
 
 
 type PromptField = "positive" | "negative";
+
+// 已保存的栏宽作为同一设计宽度下的比例偏好，窗口变化时按可用空间缩放。
+const canvasPanelWidthBasis = 1440;
+
+function canvasPanelWidthScale(element: HTMLElement | null): number {
+  const layout = element?.closest(".canvas-layout");
+  if (!layout) return 1;
+  const columns = 1 + Number(layout.getAttribute("data-sidebar-collapsed") === "false")
+    + Number(layout.getAttribute("data-results-hidden") === "false");
+  const gap = parseFloat(getComputedStyle(layout).columnGap) || 0;
+  return Math.max(1, layout.getBoundingClientRect().width - gap * (columns - 1)) / canvasPanelWidthBasis;
+}
 type ChangeSource = "typing" | "action";
 
 const qualityOptions: Array<{ value: AiImageGenerationQuality; label: string }> = [
@@ -251,7 +264,6 @@ export function CanvasView({
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [generationElapsedMs, setGenerationElapsedMs] = useState<number | null>(null);
-  const [creationPanelHeight, setCreationPanelHeight] = useState<number | null>(null);
   const [liveCreationPanelWidth, setLiveCreationPanelWidth] = useState(canvasDraft.creationPanelWidth);
   const [isCreationResizing, setIsCreationResizing] = useState(false);
   const [liveResultsPanelWidth, setLiveResultsPanelWidth] = useState(canvasDraft.resultsPanelWidth);
@@ -352,7 +364,7 @@ export function CanvasView({
     if (!start) {
       return;
     }
-    const nextWidth = clampCreationPanelWidth(start.startWidth + (clientX - start.startX));
+    const nextWidth = clampCreationPanelWidth(start.startWidth + (clientX - start.startX) / canvasPanelWidthScale(creationPanelRef.current));
     creationResizeWidthRef.current = nextWidth;
     setLiveCreationPanelWidth(nextWidth);
   }
@@ -384,26 +396,6 @@ export function CanvasView({
     setLiveCreationPanelWidth(nextWidth);
     onDraftChange({ creationPanelWidth: nextWidth });
   }
-
-  // 右侧结果区沿用创作面板的实际高度，避免竖图的固有高度把网格行向下撑开。
-  useLayoutEffect(() => {
-    // A hidden panel must not replace the last expanded measurement with zero.
-    if (isCreationPanelCollapsed) return;
-    const panel = creationPanelRef.current;
-    if (!panel) {
-      return;
-    }
-    const updateHeight = () => {
-      const nextHeight = Math.round(panel.getBoundingClientRect().height);
-      if (nextHeight > 0) {
-        setCreationPanelHeight(nextHeight);
-      }
-    };
-    updateHeight();
-    const observer = new ResizeObserver(updateHeight);
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [isCreationPanelCollapsed]);
 
   useEffect(() => {
     const images = canvasDraft.referenceImages;
@@ -767,10 +759,7 @@ export function CanvasView({
     if (nextNegativeText !== null && nextNegativeText !== canvasDraft.negativePrompt) {
       updateFieldText("negative", nextNegativeText, "action");
     }
-    // 负向提示词即使被自动拆出，也默认保持收起；用户可按需点击眼睛按钮查看。
-    if (splitPrompt) {
-      onDraftChange({ negativePromptHidden: true });
-    }
+    // 粘贴只更新内容，保留负向提示词的展开状态，避免下方参数区跳动。
     requestAnimationFrame(() => {
       textareaRef.current?.focus();
       textareaRef.current?.setSelectionRange(nextText.length, nextText.length);
@@ -1301,7 +1290,7 @@ export function CanvasView({
   }
 
   return (
-    <section className="mx-auto w-full max-w-none px-3 py-4 min-[640px]:px-5 min-[900px]:px-6 min-[1024px]:px-8 min-[1440px]:px-10 min-[1024px]:py-6">
+    <section className="canvas-page mx-auto w-full max-w-none px-3 py-4 min-[640px]:px-5 min-[900px]:px-6 min-[1024px]:px-8 min-[1440px]:px-10 min-[1024px]:py-6">
       <div className="canvas-page-heading mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="mb-2 inline-flex items-center gap-2 text-xs font-medium tracking-wide text-muted">
@@ -1312,13 +1301,15 @@ export function CanvasView({
         </div>
       </div>
 
+      <div className="canvas-layout-container">
       <div
         className="canvas-layout relative grid items-stretch gap-4"
         data-sidebar-collapsed={isCreationPanelCollapsed}
         data-results-hidden={isResultsPanelHidden}
         style={{
-          "--canvas-creation-width": `${liveCreationPanelWidth}px`,
-          "--canvas-results-width": `${liveResultsPanelWidth}px`,
+          "--canvas-creation-width": `${liveCreationPanelWidth}fr`,
+          "--canvas-results-width": `${liveResultsPanelWidth}fr`,
+          "--canvas-workspace-width": `${canvasPanelWidthBasis - (isCreationPanelCollapsed ? 0 : liveCreationPanelWidth) - (isResultsPanelHidden ? 0 : liveResultsPanelWidth)}fr`,
         } as CSSProperties}
       >
         <div className="canvas-sidebar-toggle" aria-label={t("画布侧栏控制")}>
@@ -1358,7 +1349,7 @@ export function CanvasView({
             aria-valuemax={maxCanvasCreationPanelWidth}
             aria-valuemin={minCanvasCreationPanelWidth}
             aria-valuenow={liveCreationPanelWidth}
-            className={`canvas-creation-resize-handle absolute -right-2 top-0 z-10 hidden h-full w-4 cursor-col-resize items-center justify-center touch-none lg:flex ${isCreationResizing ? "is-resizing" : ""}`}
+            className={`canvas-creation-resize-handle absolute right-0 top-0 z-10 hidden h-full w-3 cursor-col-resize items-center justify-center touch-none lg:flex ${isCreationResizing ? "is-resizing" : ""}`}
             onKeyDown={handleCreationResizeKeyDown}
             onPointerCancel={finishCreationResize}
             onPointerDown={(event) => {
@@ -1384,7 +1375,7 @@ export function CanvasView({
             <div>
               <h2 className="font-semibold text-foreground">{t("创作")}</h2>
             </div>
-            <span className="size-9 shrink-0" aria-hidden="true" />
+            <span className="h-9 w-20 shrink-0" aria-hidden="true" />
           </div>
 
           <div className="flex items-center justify-between gap-3">
@@ -1397,8 +1388,6 @@ export function CanvasView({
               placeholder={t("描述主体、场景、光线、镜头和风格…")}
               textareaRef={positivePromptRef}
               value={canvasDraft.prompt}
-              height={canvasDraft.positivePromptHeight}
-              onHeightChange={(height) => onDraftChange({ positivePromptHeight: height })}
               canUndo={promptHistoryRef.current.positive.length > 0}
               isOptimizing={optimizingField === "positive"}
               disabled={isBusy || optimizingField !== null}
@@ -1647,7 +1636,7 @@ export function CanvasView({
 
           {errorText ? <p className="mt-3 rounded-xl bg-danger/10 px-3 py-2 text-xs leading-5 text-danger">{errorText}</p> : null}
 
-          <div data-feature-guide="canvas-generation-actions" className="mt-4 flex items-center gap-2">
+          <div data-feature-guide="canvas-generation-actions" className="mt-4 flex flex-wrap items-center gap-2">
             <button
               aria-checked={canvasDraft.autoArchiveEnabled}
               aria-label={canvasDraft.autoArchiveEnabled ? t("关闭：生成后自动收录到素材库") : t("开启：生成后自动收录到素材库")}
@@ -1698,7 +1687,7 @@ export function CanvasView({
             </Button>
             <Button
               aria-label={t("生成图像")}
-              className="flex-1"
+              className="min-w-24 flex-1"
               disabled={isGenerating || isBusy || optimizingField !== null}
               icon={isGenerating ? <LoaderCircle className="animate-spin" size={17} /> : <Sparkles size={17} />}
               onClick={() => void handleGenerate()}
@@ -1730,7 +1719,6 @@ export function CanvasView({
           thinkingKeywords={thinkingKeywords}
           atmosphereTone={atmosphereTone}
           generationElapsedMs={generationElapsedMs}
-          lockedHeight={isCreationPanelCollapsed ? null : creationPanelHeight}
           onOpenPreview={(index) => {
             setPreviewIndex(index);
             onFullscreenPreviewChange(true);
@@ -1745,7 +1733,6 @@ export function CanvasView({
         {!isResultsPanelHidden ? (
           <CanvasResultsPanel
             results={results}
-            lockedHeight={isCreationPanelCollapsed ? null : creationPanelHeight}
             width={liveResultsPanelWidth}
             onWidthPreview={setLiveResultsPanelWidth}
             onWidthCommit={(width) => {
@@ -1759,6 +1746,7 @@ export function CanvasView({
             }}
           />
         ) : null}
+      </div>
       </div>
 
       {previewIndex !== null && results[previewIndex] ? (
@@ -1776,6 +1764,7 @@ export function CanvasView({
           generationElapsedMs={generationElapsedMs}
           onDownload={() => handleDownloadResult(results[previewIndex], previewIndex)}
           onCopyImage={onCopyImage}
+          onNotify={onNotify}
           onArchive={handleArchiveResult}
           archivingIndex={archivingIndex}
         />
@@ -1900,9 +1889,7 @@ type PromptTextFieldProps = {
   onUndo: () => void;
   actionRows?: ReactNode;
   floatingOverlay?: ReactNode;
-  height?: number;
   iconOnlyActions?: boolean;
-  onHeightChange?: (height: number) => void;
   extraActions?: ReactNode;
 };
 
@@ -1925,51 +1912,17 @@ function PromptTextField({
   actionRows,
   floatingOverlay,
   extraActions,
-  height,
   iconOnlyActions = false,
-  onHeightChange,
 }: PromptTextFieldProps) {
   const { t } = useLocale();
   const textareaId = field === "positive" ? "canvas-prompt" : "canvas-negative-prompt";
-  const heightRef = useRef(height);
-  const onHeightChangeRef = useRef(onHeightChange);
-  heightRef.current = height;
-  onHeightChangeRef.current = onHeightChange;
-
-  useLayoutEffect(() => {
-    const textarea = textareaRef.current;
-    if (!textarea || !onHeightChangeRef.current) {
-      return;
-    }
-
-    const reportHeight = () => {
-      const nextHeight = Math.round(textarea.getBoundingClientRect().height);
-      // The inline height is the persisted value. Ignore the observer's initial
-      // callback and any reflow that merely reflects that same value.
-      if (nextHeight <= 0 || nextHeight === heightRef.current) {
-        return;
-      }
-      onHeightChangeRef.current?.(nextHeight);
-    };
-
-    const observer = new ResizeObserver(reportHeight);
-    observer.observe(textarea);
-    reportHeight();
-    return () => {
-      // Flush a drag that ended immediately before the page switched and the
-      // observer had a chance to deliver its notification.
-      reportHeight();
-      observer.disconnect();
-    };
-  }, [textareaRef]);
-
   return (
-    <div className={label ? "" : "mt-2"}>
+    <div className={label ? "" : "mt-2"} data-canvas-prompt-field={field === "positive" ? "" : undefined}>
       <div data-feature-guide={field === "positive" ? "canvas-prompt-editor" : undefined}>
         {label ? <label className="mb-2 block text-xs font-medium text-muted" htmlFor={textareaId}>{label}</label> : null}
         <div className="relative">
           <textarea
-            className={`${field === "positive" ? "min-h-48" : "min-h-20"} w-full resize-y rounded-2xl border border-border bg-background px-3 py-3 text-sm leading-6 text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20`}
+            className={`${field === "positive" ? "min-h-24 resize-none" : "min-h-20 resize-y"} block w-full rounded-2xl border border-border bg-background px-3 py-3 text-sm leading-6 text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20`}
             data-feature-guide={field === "positive" ? "canvas-prompt-resize" : undefined}
             id={textareaId}
             maxLength={maxCanvasPromptLength}
@@ -1978,7 +1931,6 @@ function PromptTextField({
             placeholder={placeholder}
             ref={textareaRef}
             value={value}
-            style={height === undefined ? undefined : { height: `${height}px` }}
           />
           {floatingOverlay}
         </div>
@@ -2474,7 +2426,6 @@ type CreativeCanvasProps = {
   thinkingKeywords: string[];
   atmosphereTone?: CanvasAtmosphereTone;
   generationElapsedMs: number | null;
-  lockedHeight: number | null;
   onOpenPreview: (index: number) => void;
   onDownload: (result: CanvasGenerationResult, index: number) => void;
   onCopyImage: (imageFileName: string) => Promise<void>;
@@ -2770,14 +2721,12 @@ function CanvasGeneratedResultTile({ result, index, displayIndex, prompt, onOpen
 
 function CanvasResultsPanel({
   results,
-  lockedHeight,
   width,
   onWidthPreview,
   onWidthCommit,
   onOpenPreview,
 }: {
   results: CanvasGenerationResult[];
-  lockedHeight: number | null;
   width: number;
   onWidthPreview: (width: number) => void;
   onWidthCommit: (width: number) => void;
@@ -2801,7 +2750,7 @@ function CanvasResultsPanel({
     if (!start) {
       return;
     }
-    const nextWidth = clampWidth(start.startWidth - (clientX - start.startX));
+    const nextWidth = clampWidth(start.startWidth - (clientX - start.startX) / canvasPanelWidthScale(resultsListRef.current));
     resizeWidthRef.current = nextWidth;
     onWidthPreview(nextWidth);
   }
@@ -2844,7 +2793,6 @@ function CanvasResultsPanel({
       className="canvas-results-panel relative flex min-h-0 self-stretch flex-col rounded-3xl border border-border/50 p-3"
       data-feature-guide="canvas-results-panel"
       role="region"
-      style={lockedHeight !== null ? { height: `${lockedHeight}px` } : undefined}
     >
       <div
         aria-label={t("调整生成作品区宽度")}
@@ -2917,7 +2865,6 @@ export function CreativeCanvas({
   thinkingKeywords,
   atmosphereTone = "neutral",
   generationElapsedMs,
-  lockedHeight,
   onOpenPreview,
   onDownload,
   onCopyImage,
@@ -2949,7 +2896,6 @@ export function CreativeCanvas({
     <div
       data-feature-guide="canvas-output"
       className="canvas-workspace relative flex h-full min-h-0 flex-col overflow-hidden rounded-3xl border border-border/50 p-4 min-[640px]:p-5"
-      style={lockedHeight !== null ? { height: `${lockedHeight}px` } : undefined}
     >
       <div className="canvas-workspace-heading relative z-10 mb-4 flex shrink-0 items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
@@ -3358,6 +3304,7 @@ function ResultHoverButton({
 }
 
 type CanvasFullscreenPreviewProps = {
+  onNotify: (message: StatusFeedbackMessage) => void;
   result: CanvasGenerationResult;
   index: number;
   total: number;
@@ -3384,6 +3331,7 @@ function CanvasFullscreenPreview({
   onClose,
   onDownload,
   onCopyImage,
+  onNotify,
   onArchive,
   archivingIndex,
 }: CanvasFullscreenPreviewProps) {
@@ -3391,17 +3339,10 @@ function CanvasFullscreenPreview({
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
   const imageCopyDisabled = !result.imageFileName && !result.dataUrl;
   const [promptOpen, setPromptOpen] = useState(false);
-  const [promptCopied, setPromptCopied] = useState(false);
-  /**
-   * 卡片先展示「本次生成实际使用的提示词」（生成时快照到结果上），模型改写版只作为
-   * 附加信息。旧实现只读 revisedPrompt，而 gpt-image / 豆包网页 / 视频模型都不返回它，
-   * 于是卡片长期只显示一句「模型没有改写」的占位，看不到自己真正用的提示词。
-   */
-  const submittedPrompt = result.requestPrompt?.trim() ?? "";
-  const modelRevisedPrompt = result.revisedPrompt?.trim() ?? "";
-  // 两者一致时不重复展示改写版。
-  const showRevisedPrompt = modelRevisedPrompt.length > 0 && modelRevisedPrompt !== submittedPrompt;
-  const displayPrompt = submittedPrompt || modelRevisedPrompt;
+  const [copiedPrompt, setCopiedPrompt] = useState<string | null>(null);
+  // 只展示生成时实际使用的提示词；旧结果没有快照时再回退到模型返回的提示词。
+  const displayPrompt = result.requestPrompt?.trim() || result.revisedPrompt?.trim() || "";
+  const promptCopied = !!displayPrompt && copiedPrompt === displayPrompt;
 
   useEffect(() => {
     if (!promptOpen) {
@@ -3420,19 +3361,21 @@ function CanvasFullscreenPreview({
     if (!promptCopied) {
       return;
     }
-    const timer = window.setTimeout(() => setPromptCopied(false), 1500);
+    const timer = window.setTimeout(() => setCopiedPrompt(null), 1500);
     return () => window.clearTimeout(timer);
-  }, [promptCopied]);
+  }, [copiedPrompt, promptCopied]);
 
   async function handleCopyPrompt(): Promise<void> {
     const text = displayPrompt;
     if (!text) {
       return;
     }
-    const copyResult = await window.suyanApi.writeClipboardText(text);
-    if (copyResult.ok) {
-      setPromptCopied(true);
+    const copyResult = await window.suyanApi.writeClipboardText(text).catch(() => null);
+    if (copyResult?.ok) {
+      setCopiedPrompt(text);
+      return;
     }
+    onNotify({ type: "error", text: t("复制失败，请检查系统剪贴板权限。") });
   }
 
   return (
@@ -3540,26 +3483,12 @@ function CanvasFullscreenPreview({
                 <span className="rounded-full bg-background/55 px-2 py-0.5 tabular-nums">{index + 1} / {total}</span>
               </div>
             </div>
-            {showRevisedPrompt && submittedPrompt ? (
-              <p className="mt-2 px-1 text-[11px] font-medium text-muted">{t("本次使用的提示词")}</p>
-            ) : null}
             <div
               aria-label={t("展开的提示词")}
               className="mt-2 max-h-[min(52vh,560px)] w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-background/45 px-3 py-2.5 text-xs leading-6 text-muted"
             >
               {displayPrompt || t("本次生成没有记录提示词。")}
             </div>
-            {showRevisedPrompt && submittedPrompt ? (
-              <>
-                <p className="mt-2 px-1 text-[11px] font-medium text-muted">{t("模型改写后的提示词")}</p>
-                <div
-                  aria-label={t("模型改写后的提示词")}
-                  className="mt-1 max-h-[min(26vh,280px)] w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl bg-background/38 px-3 py-2.5 text-xs leading-6 text-muted"
-                >
-                  {modelRevisedPrompt}
-                </div>
-              </>
-            ) : null}
             <dl className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl bg-background/38 px-3 py-2.5 text-xs text-muted">
               <div className="inline-flex min-w-0 items-center gap-1">
                 <dt>{t("模型：")}</dt>
@@ -3600,15 +3529,23 @@ function CanvasFullscreenPreview({
         <CanvasResultActionButton
           disabled={result.mediaType === "video" || imageCopyDisabled}
           icon={<Copy size={18} />}
-          label={t("复制")}
+          label={t("复制图片")}
           onClick={() => {
             void onCopyImage(result.imageFileName || result.dataUrl);
           }}
           title={result.mediaType === "video" ? t("视频暂不支持复制为图片") : t("复制图片到剪贴板")}
         />
         <CanvasResultActionButton
+          data-feature-guide="canvas-fullscreen-copy-prompt"
+          disabled={!displayPrompt}
+          icon={promptCopied ? <Check size={18} /> : <ClipboardCopy size={18} />}
+          label={t("复制提示词")}
+          onClick={() => void handleCopyPrompt()}
+          title={promptCopied ? t("已复制") : displayPrompt ? t("复制提示词") : t("暂无可复制的提示词")}
+        />
+        <CanvasResultActionButton
           ariaExpanded={promptOpen}
-          dataFeatureGuide="canvas-fullscreen-prompt"
+          data-feature-guide="canvas-fullscreen-prompt"
           icon={<Info size={18} />}
           label={t("查看")}
           onClick={() => setPromptOpen((open) => !open)}
@@ -3621,7 +3558,7 @@ function CanvasFullscreenPreview({
 
 function CanvasResultActionButton({
   ariaExpanded,
-  dataFeatureGuide,
+  "data-feature-guide": dataFeatureGuide,
   disabled = false,
   icon,
   label,
@@ -3629,7 +3566,7 @@ function CanvasResultActionButton({
   title,
 }: {
   ariaExpanded?: boolean;
-  dataFeatureGuide?: string;
+  "data-feature-guide"?: string;
   disabled?: boolean;
   icon: ReactNode;
   label: string;

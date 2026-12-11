@@ -31,7 +31,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
       { title: "搜索全库", description: "输入标题、文件名、提示词或标签，搜索会同时覆盖本地素材和已整理的信息。", target: '[aria-label="搜索提示词"]' },
       { title: "切换收藏范围", description: "这里可以在全部素材和精选素材之间切换；精选只影响浏览范围，不会删除或移动作品。", target: '[data-feature-guide="gallery-collection"]' },
       { title: "选择展示方式", description: "瀑布流适合快速浏览图片，网格适合对照多组提示词；瀑布流旁边还可以调整列数。切换到网格后会进入卡片分区引导。", target: '[data-feature-guide="gallery-display"]' },
-      { title: "调整排序", description: "打开排序后可按导入时间、修改时间等方式排列，并切换升序或降序。", target: '[data-feature-guide="gallery-sort"]' },
+      { title: "调整排序", description: "打开排序后可按导入时间、修改时间、图片尺寸、NSFW 或随机排列浏览。选择 NSFW 默认优先显示已标记素材；未分级素材始终排在最后，排序偏好会保留。", target: '[data-feature-guide="gallery-sort"]' },
       { title: "打开作品", description: "点击结果中的图像或详情入口，会打开完整作品；详情页可以查看提示词、效果图、分类、标签，并继续复制、编辑或收录。", target: '[data-feature-guide="gallery-results"]' },
     ],
   },
@@ -164,9 +164,10 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     title: "创作画布",
     intro: "按照“描述画面 → 调整画布 → 配置模型 → 生成 → 处理作品”的顺序完成一次创作。",
     steps: [
-      { title: "描述你要创作的画面", description: "正向提示词可以写主体、场景、光线、镜头和风格；负向提示词用于排除不希望出现的内容。", target: '[data-feature-guide="canvas-prompt-editor"]' },
-      { title: "拖动文本框调整画布高度", description: "把鼠标放到正向提示词文本框右下角，向上或向下拖动即可改变文本框高度；左侧参数区和右侧创作画布会同步调整到相同高度，方便长提示词和大图预览。", target: '[data-feature-guide="canvas-prompt-resize"]' },
-      { title: "收起或展开参数区域", description: "点击创作区左上角的侧栏按钮，可以隐藏整个参数调整区域，让作品画布获得更大空间；收起后会保留一个图标，点击图标即可恢复原来的参数区域。", target: '[data-feature-guide="canvas-creation-panel-toggle"]' },
+      { title: "描述你要创作的画面", description: "正向提示词可以写主体、场景、光线、镜头和风格；负向提示词用于排除不希望出现的内容。粘贴内容会保留负向提示词的展开状态。", target: '[data-feature-guide="canvas-prompt-editor"]' },
+      { title: "调整提示词区与窗口布局", description: "提示词文本框会自动填满创作区的剩余高度：放大窗口时显示更多内容，缩小窗口或展开负向提示词时自动收缩，为参数和生成按钮留出空间。", target: '[data-feature-guide="canvas-prompt-resize"]' },
+      { title: "收起或展开参数区域", description: "创作区右上角的两个按钮分别控制创作侧栏和作品展示区；按钮随面板宽度移动，收起创作侧栏后仍可用同一按钮恢复。", target: '[data-feature-guide="canvas-creation-panel-toggle"]' },
+      { title: "显示或隐藏作品展示区", description: "点击第二个侧栏按钮可隐藏或恢复右侧作品列表，让中央画布获得更多空间。", target: '[data-feature-guide="canvas-results-panel-toggle"]' },
       { title: "编辑和添加参考图", description: "提示词操作区支持 AI 优化、复制、粘贴、撤销和清空；“添加参考图”可从文件或剪贴板带入视觉参考。", target: '[data-feature-guide="canvas-prompt-actions"]' },
       { title: "集中调整生成参数", description: "自动比例位于 1:1 下方，横版与竖版比例按列上下对齐；也可以选择 5:4、4:5 或单独的 21:9 超宽画幅。尺寸、质量和格式等设置也集中在这里。", target: '[data-feature-guide="canvas-generation-settings"]' },
       { title: "选择服务和模型", description: "当前配置会显示服务商与模型，打开后可切换可用模型；默认模型会按功能记住，下次直接定位到对应项。", target: '[data-feature-guide="canvas-model-config"]' },
@@ -180,7 +181,8 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     steps: [
       { title: "查看完整作品", description: "中央区域会按原始比例显示当前生成的图像或视频，并尽量利用可用空间展示细节。", target: '[data-feature-guide="canvas-fullscreen-media"]' },
       { title: "快捷切换结果", description: "左右箭头默认隐藏以保持画面干净；把鼠标移到图像左右边缘后，箭头会出现，点击即可切换上一张或下一张。", target: '[data-feature-guide="canvas-fullscreen-navigation"]' },
-      { title: "处理当前作品", description: "右侧操作栏可以导出文件、收录到素材库或复制图像到系统剪贴板；收录状态会即时反馈。", target: '[data-feature-guide="canvas-fullscreen-actions"]' },
+      { title: "处理当前作品", description: "右侧操作栏可以导出文件、收录到素材库，并分别复制图像或本次生成使用的提示词；复制提示词无需展开信息面板，操作状态会即时反馈。", target: '[data-feature-guide="canvas-fullscreen-actions"]' },
+      { title: "复制生成提示词", description: "点击独立的复制提示词按钮即可复制本次实际使用的提示词；没有记录提示词时按钮不可用。", target: '[data-feature-guide="canvas-fullscreen-copy-prompt"]' },
       { title: "查看生成信息", description: "点击信息按钮展开提示词面板，可查看本次实际使用的提示词、模型、尺寸和生成用时，并复制提示词。", target: '[data-feature-guide="canvas-fullscreen-prompt"]' },
       { title: "退出全屏预览", description: "完成查看后点击右上角关闭，返回创作画布；生成结果仍会保留在当前画布中。", target: '[data-feature-guide="canvas-fullscreen-close"]' },
     ],
@@ -348,6 +350,11 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
     "title": "素材查看器新功能",
     "intro": "这次完善了工具栏的实际交互和面板状态记忆，处理完作品后可继续原来的浏览位置。",
     "steps": [
+      {
+        "title": "逐张查看同组图像",
+        "description": "多图提示词会在大图下方显示所有同组缩略图和当前张数。点击缩略图或使用上一张、下一张可以连续查看，原图在前，新增照片依次追加。",
+        "target": '[data-feature-guide="media-viewer-prompt-group"], [data-feature-guide="prompt-detail-media"]'
+      },
       {
         "title": "查看与切换效果图",
         "description": "这里显示同组效果图。原始效果图保持第一张，后续图片依次追加；点击图片可以进一步查看细节。",

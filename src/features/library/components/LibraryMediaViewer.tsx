@@ -11,6 +11,8 @@ import { buildLibraryDirectoryColors } from "../utils/libraryDirectoryAppearance
 import { getImageSrc } from "../utils/getImageSrc";
 import { isAudioMediaFile, isVideoMediaFile } from "../utils/mediaFileTypes";
 import { isNsfwItem } from "../utils/nsfwRating";
+import { groupPromptImages } from "../utils/promptImageGroups";
+import { toPromptCardData } from "../utils/promptFilters";
 import { getStoredFilmstripVisible, getStoredPromptPanelWidth, getStoredViewerPromptExpanded, storeFilmstripVisible, storePromptPanelWidth, storeViewerPromptExpanded } from "../utils/viewerPanelPrefs";
 import { DEFAULT_IMAGE_VIEW_TRANSFORM, getImageViewOrientedSize, rotateImageViewTransform, toggleImageViewHorizontalFlip, toggleImageViewVerticalFlip } from "../utils/imageViewTransform";
 import { NsfwImage } from "./NsfwImage";
@@ -101,11 +103,17 @@ export function buildLibraryMediaViewerModel(items: readonly LibraryItem[], root
     availabilityFilter: "all",
   }, [], index.itemDirectoryById);
   const itemsById = new Map(viewerItems.map(item => [item.id, item]));
+  const promptGroupsByItemId = new Map<string, readonly LibraryItem[]>();
+  const groupedItems = groupPromptImages(sorted.map(toPromptCardData), []).flatMap(group => {
+    const groupItems = group.items.map(card => itemsById.get(card.id)!);
+    for (const item of groupItems) promptGroupsByItemId.set(item.id, groupItems);
+    return groupItems;
+  });
   const itemsByDirectory = new Map<string, LibraryItem[]>();
   const positionsByItemId = new Map<string, number>();
   const itemsByDirectoryWithDescendants = new Map<string, LibraryItem[]>();
   const positionsByItemIdByDirectory = new Map<string, Map<string, number>>();
-  for (const item of sorted) {
+  for (const item of groupedItems) {
     const directoryId = index.itemDirectoryById.get(item.id) ?? UNFILED_LIBRARY_DIRECTORY_ID;
     const bucket = itemsByDirectory.get(directoryId) ?? [];
     positionsByItemId.set(item.id, bucket.length);
@@ -131,7 +139,24 @@ export function buildLibraryMediaViewerModel(items: readonly LibraryItem[], root
       positionsByItemIdByDirectory.set(directoryId, new Map(directItems.map((item, index) => [item.id, index])));
     }
   }
-  return { settings, index, itemsById, itemsByDirectory, positionsByItemId, itemsByDirectoryWithDescendants, positionsByItemIdByDirectory, nodesById, childrenByParent };
+  return { settings, index, itemsById, itemsByDirectory, positionsByItemId, itemsByDirectoryWithDescendants, positionsByItemIdByDirectory, promptGroupsByItemId, nodesById, childrenByParent };
+}
+
+/** Keep every photo of the active prompt together, including photos in other folders. */
+export function getLibraryMediaViewerNavigationItems(directoryItems: readonly LibraryItem[], promptGroupItems: readonly LibraryItem[]): readonly LibraryItem[] {
+  if (promptGroupItems.length < 2) return directoryItems;
+  const groupIds = new Set(promptGroupItems.map(item => item.id));
+  const result: LibraryItem[] = [];
+  let inserted = false;
+  for (const item of directoryItems) {
+    if (groupIds.has(item.id)) {
+      if (!inserted) {
+        result.push(...promptGroupItems);
+        inserted = true;
+      }
+    } else result.push(item);
+  }
+  return inserted ? result : directoryItems;
 }
 
 type ViewerModel = ReturnType<typeof buildLibraryMediaViewerModel>;
@@ -260,8 +285,11 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
       ? model.itemsByDirectoryWithDescendants.get(directoryId) ?? directItems
       : directItems;
   }, [directoryId, model]);
-  const currentIndex = model.positionsByItemIdByDirectory.get(directoryId)?.get(currentItemId) ?? -1;
-  const currentItem = directoryItems[currentIndex] ?? null;
+  const promptGroupItems = model.promptGroupsByItemId.get(currentItemId) ?? EMPTY_ITEMS;
+  const navigationItems = useMemo(() => getLibraryMediaViewerNavigationItems(directoryItems, promptGroupItems), [directoryItems, promptGroupItems]);
+  const directoryIndex = useMemo(() => directoryItems.findIndex(item => item.id === currentItemId), [directoryItems, currentItemId]);
+  const currentIndex = useMemo(() => navigationItems.findIndex(item => item.id === currentItemId), [navigationItems, currentItemId]);
+  const currentItem = navigationItems[currentIndex] ?? null;
   const directoryName = model.nodesById.get(directoryId)?.name ?? t("未归类");
 
   useEffect(() => {
@@ -328,7 +356,7 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
   }, [isPromptExpanded]);
 
   useEffect(() => {
-    const probes = getLibraryMediaViewerNeighborSources(directoryItems, currentIndex).map(src => {
+    const probes = getLibraryMediaViewerNeighborSources(navigationItems, currentIndex).map(src => {
       const image = new window.Image();
       image.decoding = "async";
       image.fetchPriority = "low";
@@ -336,11 +364,12 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
       return image;
     });
     return () => { for (const image of probes) image.removeAttribute("src"); };
-  }, [directoryItems, currentIndex]);
+  }, [navigationItems, currentIndex]);
 
   const selectItem = useCallback((id: string) => {
     const nextItemDirectoryId = model.index.itemDirectoryById.get(id) ?? UNFILED_LIBRARY_DIRECTORY_ID;
-    setDirectorySelection(previous => ({ ...previous, directoryId, itemId: id, itemDirectoryId: nextItemDirectoryId }));
+    const nextDirectoryId = model.positionsByItemIdByDirectory.get(directoryId)?.has(id) ? directoryId : nextItemDirectoryId;
+    setDirectorySelection(previous => ({ ...previous, directoryId: nextDirectoryId, itemId: id, itemDirectoryId: nextItemDirectoryId }));
     selectItemRef.current(id);
     viewerRef.current?.focus({ preventScroll: true });
   }, [directoryId, model]);
@@ -400,10 +429,10 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
     });
   }, []);
   const navigate = useCallback((key: string) => {
-    const index = getLibraryMediaViewerNavigationIndex(directoryItems.length, currentIndex, key);
-    const next = index === null ? null : directoryItems[index];
+    const index = getLibraryMediaViewerNavigationIndex(navigationItems.length, currentIndex, key);
+    const next = index === null ? null : navigationItems[index];
     if (next && next.id !== currentItemId) selectItem(next.id);
-  }, [currentIndex, currentItemId, directoryItems, selectItem]);
+  }, [currentIndex, currentItemId, navigationItems, selectItem]);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     const target = event.target;
@@ -431,7 +460,7 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
       if (isImmersive) setIsImmersive(false);
       else if (isPromptExpanded) collapsePrompt();
       else onClose();
-    } else if (getLibraryMediaViewerNavigationIndex(directoryItems.length, currentIndex, event.key) !== null) {
+    } else if (getLibraryMediaViewerNavigationIndex(navigationItems.length, currentIndex, event.key) !== null) {
       event.preventDefault();
       event.stopPropagation();
       navigate(event.key);
@@ -449,8 +478,9 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
             : "pointer-events-none opacity-0 group-hover/viewer:pointer-events-auto group-hover/viewer:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100")}>
             <button aria-label={t("退出大图查看器")} className="inline-flex size-8 items-center justify-center rounded-full border border-border/70 bg-panel/90 text-foreground shadow-image outline-none backdrop-blur-sm hover:bg-panel focus-visible:ring-2 focus-visible:ring-primary/40" title={t("退出大图查看器")} type="button" onClick={onClose}><X size={16} /></button>
           </div> : null}
-          <ViewerMediaStage key={currentItem ? currentItem.id + ":" + currentItem.imageFileName + ":" + currentItem.updatedAt : directoryId} item={currentItem} savedTransform={currentItem ? imageViewTransforms[currentItem.id] ?? DEFAULT_IMAGE_VIEW_TRANSFORM : DEFAULT_IMAGE_VIEW_TRANSFORM} onSaveTransform={onSaveImageViewTransform} immersive={isImmersive} onToggleImmersive={() => setIsImmersive(previous => !previous)} blurNsfwImages={blurNsfwImages} emptyMessage={isFilmstripVisible ? t("请选择下方缩略图查看素材") : t("点击工具栏缩略图按钮可展开列表")} canPrevious={directoryItems.length > 1} canNext={directoryItems.length > 1} onPrevious={() => navigate("ArrowLeft")} onNext={() => navigate("ArrowRight")} filmstripVisible={isFilmstripVisible} onToggleFilmstrip={toggleFilmstrip} renderMediaActions={renderMediaActions} />
-          {!isImmersive && isFilmstripVisible ? <ViewerFilmstrip key={directoryId} items={directoryItems} selectedIndex={currentIndex} directoryName={directoryName} blurNsfwImages={blurNsfwImages} onSelect={selectItem} /> : null}
+          <ViewerMediaStage key={currentItem ? currentItem.id + ":" + currentItem.imageFileName + ":" + currentItem.updatedAt : directoryId} item={currentItem} savedTransform={currentItem ? imageViewTransforms[currentItem.id] ?? DEFAULT_IMAGE_VIEW_TRANSFORM : DEFAULT_IMAGE_VIEW_TRANSFORM} onSaveTransform={onSaveImageViewTransform} immersive={isImmersive} onToggleImmersive={() => setIsImmersive(previous => !previous)} blurNsfwImages={blurNsfwImages} emptyMessage={isFilmstripVisible ? t("请选择下方缩略图查看素材") : t("点击工具栏缩略图按钮可展开列表")} canPrevious={navigationItems.length > 1} canNext={navigationItems.length > 1} onPrevious={() => navigate("ArrowLeft")} onNext={() => navigate("ArrowRight")} filmstripVisible={isFilmstripVisible} onToggleFilmstrip={toggleFilmstrip} renderMediaActions={renderMediaActions} />
+          {!isImmersive && currentItem && promptGroupItems.length > 1 ? <ViewerPromptGroupStrip items={promptGroupItems} currentItemId={currentItemId} blurNsfwImages={blurNsfwImages} onSelect={selectItem} /> : null}
+          {!isImmersive && isFilmstripVisible ? <ViewerFilmstrip key={directoryId} items={directoryItems} selectedIndex={directoryIndex} directoryName={directoryName} blurNsfwImages={blurNsfwImages} onSelect={selectItem} /> : null}
         </main>
         {!isImmersive ? <aside aria-label={isPromptExpanded ? t("完整提示词面板") : t("素材信息轨")} className={"relative flex min-h-0 shrink-0 flex-col overflow-hidden border-l border-border bg-panel " + (isPromptExpanded ? "" : "w-[clamp(12rem,19vw,17rem)] max-w-[24vw]")} style={{ width: isPromptExpanded ? promptPanelWidth : undefined }} data-prompt-panel-width={isPromptExpanded ? promptPanelWidth : undefined}>
           {isPromptExpanded ? <LibraryDirectoryResizeHandle label={t("调整提示词面板宽度")} width={promptPanelWidth} min={MIN_PROMPT_PANEL_WIDTH} max={MAX_PROMPT_PANEL_WIDTH} side="left" onResize={resizePromptPanel} /> : null}
@@ -477,6 +507,27 @@ export const LibraryMediaViewer = memo(function LibraryMediaViewer({ items, root
   );
   if (embedded) return content;
   return typeof document === "undefined" ? content : createPortal(content, document.body);
+});
+
+const ViewerPromptGroupStrip = memo(function ViewerPromptGroupStrip({ items, currentItemId, blurNsfwImages, onSelect }: { items: readonly LibraryItem[]; currentItemId: string; blurNsfwImages: boolean; onSelect: (id: string) => void }) {
+  const { t } = useLocale();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const selectedIndex = items.findIndex(item => item.id === currentItemId);
+  useEffect(() => {
+    scrollRef.current?.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [currentItemId, items]);
+  return <div aria-label={t("同一提示词的图像")} className="flex min-w-0 shrink-0 items-center gap-4 border-t border-border bg-panel px-3 py-2" data-media-viewer-prompt-group="true" data-feature-guide="media-viewer-prompt-group" role="group">
+    <div className="flex shrink-0 flex-col gap-1 text-xs">
+      <span className="flex items-center gap-1.5 font-medium text-foreground"><Images size={14} />{t("同一提示词")}</span>
+      <span aria-live="polite" className="tabular-nums text-muted">{t("第 {index} / {count} 张", { index: selectedIndex + 1, count: items.length })}</span>
+    </div>
+    <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto py-1" ref={scrollRef}>
+      {items.map((item, index) => <button aria-current={item.id === currentItemId ? "true" : undefined} aria-label={t("查看同组第 {index} 张图像，共 {count} 张", { index: index + 1, count: items.length })} className={"relative flex h-14 w-16 shrink-0 items-center justify-center overflow-hidden rounded-lg border-2 p-0.5 outline-none focus-visible:ring-2 focus-visible:ring-primary/40 " + (item.id === currentItemId ? "border-primary bg-primary-soft" : "border-transparent bg-background hover:border-primary/40")} data-media-viewer-group-thumbnail={item.id} key={item.id} type="button" onClick={() => onSelect(item.id)}>
+        <NsfwImage alt={item.title || getDirectoryItemFileName(item)} blurNsfwImages={blurNsfwImages} className="grid h-full min-h-0! w-full place-items-center overflow-hidden rounded-md" image={{ imageFileName: item.imageFileName, nsfwRating: item.nsfwRating, title: item.title, updatedAt: item.updatedAt, mediaStatus: item.mediaStorage && item.mediaStorage !== "managed" ? item.mediaStorage.status ?? "available" : null }} imageClassName="relative block h-full w-full min-h-0 min-w-0 object-contain object-center" loading="lazy" placeholderClassName="min-h-0! [&_svg]:size-4" showRevealControl={false} source="thumbnail" />
+        <span aria-hidden="true" className="absolute bottom-0.5 right-0.5 rounded bg-panel/90 px-1 text-[10px] tabular-nums text-foreground">{index + 1}</span>
+      </button>)}
+    </div>
+  </div>;
 });
 
 function PromptPanelLoading() {

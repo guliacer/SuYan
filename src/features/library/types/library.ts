@@ -217,7 +217,7 @@ export type PromptLexiconEntry = PromptImageLexiconEntry;
 
 export type MaterialBrowserCollectionMode = "all" | "featured";
 export type MaterialBrowserGalleryMode = "masonry" | "grid";
-export type MaterialBrowserSortMode = "importedAt" | "updatedAt" | "imageSize" | "random";
+export type MaterialBrowserSortMode = "importedAt" | "updatedAt" | "imageSize" | "nsfw" | "random";
 export type MaterialBrowserSortDirection = "asc" | "desc";
 
 export type CategoryWorkspaceState = {

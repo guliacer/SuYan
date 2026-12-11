@@ -2,7 +2,11 @@
   "schemaVersion": 1,
   "version": "0.5.1",
   "updatedGuideIds": [
-    "promptDetail"
+    "promptDetail",
+    "canvas",
+    "canvasResult",
+    "home",
+    "mediaViewer"
   ],
   "highlights": [
     {
@@ -15,6 +19,35 @@
       ],
       "requiredTargets": [
         "gallery-submission"
+      ]
+    },
+    {
+      "id": "canvas-responsive-preview",
+      "icon": "image",
+      "title": "创作画布自适应窗口",
+      "description": "窗口缩放后，创作区、画布和作品区自动调整宽高，提示词框填满剩余空间，侧栏按钮随面板移动。大图预览只展示一份生成提示词，并提供独立复制按钮。粘贴提示词保留负向框的展开状态。",
+      "guideIds": [
+        "canvas",
+        "canvasResult"
+      ],
+      "requiredTargets": [
+        "canvas-creation-panel-toggle",
+        "canvas-results-panel-toggle",
+        "canvas-fullscreen-copy-prompt"
+      ]
+    },
+    {
+      "id": "library-group-browsing",
+      "icon": "image",
+      "title": "NSFW 排序与同组图像浏览",
+      "description": "新增 NSFW 排序并保留排序偏好；大图显示同组全部照片和当前张数，逐张切换不再遗漏。",
+      "guideIds": [
+        "home",
+        "mediaViewer"
+      ],
+      "requiredTargets": [
+        "gallery-sort",
+        "media-viewer-prompt-group"
       ]
     }
   ]

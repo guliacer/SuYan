@@ -2028,39 +2028,25 @@ textarea {
   font: inherit;
 }
 
-/* One toggle stays mounted and focused while the whole settings panel is hidden. */
+/* Controls share the real panel's grid cell, so drag/resize never leaves them behind. */
 .canvas-sidebar-toggle {
-  position: absolute;
+  position: relative;
+  grid-area: 1 / 1;
   z-index: 30;
-  top: calc(1rem + 1px);
-  right: calc(1rem + 1px);
+  align-self: start;
+  justify-self: end;
   display: flex;
   gap: 4px;
+  margin: calc(1rem + 1px);
 }
 .canvas-layout[data-sidebar-collapsed="true"] > .canvas-sidebar-toggle {
-  left: calc(1rem + 1px);
-  right: auto;
-}
-.canvas-layout[data-sidebar-collapsed="true"] > .canvas-workspace {
-  height: clamp(420px, calc(100dvh - var(--app-window-content-top, 0px) - 9rem), 1100px);
-  animation: canvas-sidebar-focus-in 180ms ease-out;
+  justify-self: start;
 }
 .canvas-layout[data-sidebar-collapsed="true"] .canvas-workspace-heading {
   padding-left: 5.5rem;
 }
 @media (min-width: 640px) {
-  .canvas-sidebar-toggle { top: calc(1.25rem + 1px); right: calc(1.25rem + 1px); }
-  .canvas-layout[data-sidebar-collapsed="true"] > .canvas-sidebar-toggle { left: calc(1.25rem + 1px); }
-}
-@media (min-width: 1024px) {
-  .canvas-layout[data-sidebar-collapsed="false"] > .canvas-sidebar-toggle {
-    left: calc(380px - 1.25rem - 4.75rem - 1px);
-    right: auto;
-  }
-}
-@keyframes canvas-sidebar-focus-in {
-  from { opacity: 0.85; }
-  to { opacity: 1; }
+  .canvas-sidebar-toggle { margin: calc(1.25rem + 1px); }
 }
 
 /* The page uses the chrome's glass below; these colors only paint its effects. */
@@ -2169,28 +2155,100 @@ textarea {
 .canvas-workspace {
   background: var(--canvas-surface);
 }
+.library-background-layer[data-current-view="canvas"],
+.library-background-layer[data-current-view="canvas"] > .library-workspace-surface {
+  height: 100%;
+}
+.canvas-page {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+.canvas-page-heading { flex-shrink: 0; }
+.canvas-layout-container {
+  container-type: inline-size;
+  flex: 1;
+  min-height: 0;
+}
+.canvas-layout { height: 100%; }
+.canvas-layout > #canvas-creation-panel,
+.canvas-workspace,
+.canvas-results-panel { min-width: 0; }
+.canvas-layout > #canvas-creation-panel { grid-area: 1 / 1; }
+.canvas-workspace { grid-area: 2 / 1; }
+.canvas-results-panel { grid-area: 3 / 1; }
+.canvas-layout[data-sidebar-collapsed="true"] > .canvas-workspace { grid-area: 1 / 1; }
+.canvas-layout[data-sidebar-collapsed="true"] > .canvas-results-panel { grid-area: 2 / 1; }
 .canvas-layout {
-  --canvas-creation-width: 380px;
-  --canvas-results-width: 220px;
+  --canvas-creation-width: 380fr;
+  --canvas-results-width: 220fr;
+  --canvas-workspace-width: 840fr;
   --canvas-surface:
     radial-gradient(ellipse 72% 88% at 18% 18%, color-mix(in srgb, var(--color-chrome-start) 16%, transparent), transparent 68%),
     radial-gradient(ellipse 70% 78% at 84% 76%, color-mix(in srgb, var(--color-chrome-end) 13%, transparent), transparent 70%),
     linear-gradient(145deg, color-mix(in srgb, var(--color-panel) 76%, transparent), color-mix(in srgb, var(--color-chrome-control) 16%, transparent) 52%, color-mix(in srgb, var(--color-panel) 68%, transparent));
   --canvas-workspace-surface: color-mix(in srgb, var(--color-panel) 88%, transparent);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  overflow-y: auto;
 }
-@media (min-width: 1024px) {
+.canvas-layout > #canvas-creation-panel {
+  height: clamp(24rem, calc(100dvh - var(--app-window-content-top, 0px) - 9rem), 70rem);
+  overflow-y: auto;
+}
+.canvas-layout > #canvas-creation-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.canvas-layout > #canvas-creation-panel > * { flex-shrink: 0; }
+/* 其余控件保留自身高度，正向提示词填满剩余空间；内容过多时只在文本框内滚动。 */
+.canvas-layout > #canvas-creation-panel > [data-canvas-prompt-field] {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+.canvas-layout [data-canvas-prompt-field] > [data-feature-guide="canvas-prompt-editor"],
+.canvas-layout [data-canvas-prompt-field] > [data-feature-guide="canvas-prompt-editor"] > .relative {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+.canvas-layout [data-canvas-prompt-field] textarea {
+  flex: 1 0 6rem;
+}
+.canvas-workspace,
+.canvas-results-panel { height: clamp(24rem, calc(100dvh - var(--app-window-content-top, 0px) - 9rem), 70rem); }
+@container (min-width: 52rem) {
+  .canvas-layout {
+    grid-template-rows: minmax(0, 1fr);
+    grid-auto-rows: auto;
+    align-content: stretch;
+    overflow: visible;
+  }
+  .canvas-layout > #canvas-creation-panel,
+  .canvas-workspace,
+  .canvas-results-panel { height: 100%; min-height: 0; }
   .canvas-layout[data-sidebar-collapsed="false"][data-results-hidden="false"] {
-    grid-template-columns: var(--canvas-creation-width) minmax(0, 1fr) var(--canvas-results-width);
+    grid-template-columns: minmax(20rem, var(--canvas-creation-width)) minmax(18rem, var(--canvas-workspace-width)) minmax(10rem, var(--canvas-results-width));
   }
   .canvas-layout[data-sidebar-collapsed="true"][data-results-hidden="false"] {
-    grid-template-columns: minmax(0, 1fr) var(--canvas-results-width);
+    grid-template-columns: minmax(18rem, var(--canvas-workspace-width)) minmax(10rem, var(--canvas-results-width));
   }
   .canvas-layout[data-sidebar-collapsed="false"][data-results-hidden="true"] {
-    grid-template-columns: var(--canvas-creation-width) minmax(0, 1fr);
+    grid-template-columns: minmax(20rem, var(--canvas-creation-width)) minmax(18rem, var(--canvas-workspace-width));
   }
   .canvas-layout[data-sidebar-collapsed="true"][data-results-hidden="true"] {
     grid-template-columns: minmax(0, 1fr);
   }
+  .canvas-layout[data-sidebar-collapsed="false"] > .canvas-workspace { grid-area: 1 / 2; }
+  .canvas-layout[data-sidebar-collapsed="false"] > .canvas-results-panel { grid-area: 1 / 3; }
+  .canvas-layout[data-sidebar-collapsed="true"] > .canvas-results-panel { grid-area: 1 / 2; }
 }
 .canvas-results-panel {
   min-height: 0;
