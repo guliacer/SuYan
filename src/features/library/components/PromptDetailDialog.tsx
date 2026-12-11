@@ -387,7 +387,7 @@ export function PromptDetailDialog({
         }
       }
     } catch {
-      if (galleryMountedRef.current) setGallerySubmissionFeedback({ ok: false, code: "GALLERY_SUBMISSION_FAILED" });
+      if (galleryMountedRef.current) setGallerySubmissionFeedback({ ok: false, code: "GALLERY_RESPONSE_INVALID" });
     } finally {
       gallerySubmittingRef.current = false;
       if (galleryMountedRef.current) setIsSubmittingToGallery(false);

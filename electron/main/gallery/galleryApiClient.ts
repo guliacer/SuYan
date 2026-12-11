@@ -216,13 +216,14 @@ export async function submitCurrentLibraryItemToGallery(value: unknown): Promise
     } catch (error) {
       keepReservation = !(error instanceof AppError);
       if (error instanceof AppError) throw error;
-      throw gallerySubmissionError(isTimeout(error) ? GALLERY_ERROR_CODES.TIMEOUT : GALLERY_ERROR_CODES.NETWORK_ERROR);
+      throw gallerySubmissionError(isTimeout(error) ? GALLERY_ERROR_CODES.TIMEOUT : GALLERY_ERROR_CODES.RESPONSE_INVALID);
     }
     keepReservation = response.status >= 500 || (response.status >= 200 && response.status < 300);
     let payload: unknown;
     try { payload = await response.json(); } catch (error) {
-      if (isTimeout(error)) throw error;
-      payload = null;
+      // A body-read failure cannot tell us whether Gallery already saved the work.
+      keepReservation = true;
+      throw gallerySubmissionError(isTimeout(error) ? GALLERY_ERROR_CODES.TIMEOUT : GALLERY_ERROR_CODES.RESPONSE_INVALID);
     }
     const result: GallerySubmissionResult = parseGallerySubmissionResponse(response.status, payload);
     keepReservation = false;

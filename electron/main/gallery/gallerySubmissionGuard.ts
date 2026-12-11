@@ -99,8 +99,10 @@ export function createGallerySubmissionGuardStore(filePath: string, options: Gua
         const contentFingerprint = hash(input.contentFingerprint);
         const groupFingerprint = hash(input.groupFingerprint);
 
-        if (state.submittedContent.some((entry) => entry.accountScope === accountScope && entry.contentFingerprint === contentFingerprint)
-          || state.pending.some((entry) => entry.accountScope === accountScope && entry.contentFingerprint === contentFingerprint)) {
+        if (state.pending.some((entry) => entry.accountScope === accountScope && entry.contentFingerprint === contentFingerprint)) {
+          throw gallerySubmissionError(GALLERY_ERROR_CODES.SUBMISSION_PENDING);
+        }
+        if (state.submittedContent.some((entry) => entry.accountScope === accountScope && entry.contentFingerprint === contentFingerprint)) {
           throw gallerySubmissionError(GALLERY_ERROR_CODES.DUPLICATE_SUBMISSION);
         }
         if (state.recentGroups.some((entry) => entry.accountScope === accountScope && entry.groupFingerprint === groupFingerprint)) {

@@ -69,12 +69,15 @@ export function normalizeGallerySubmissionInput(value: unknown): GallerySubmissi
 }
 
 export function parseGallerySubmissionResponse(status: number, value: unknown): GallerySubmissionResult {
+  if (status >= 500 && status !== 501) throw gallerySubmissionError(GALLERY_ERROR_CODES.RESPONSE_INVALID);
   if (status < 200 || status >= 300 || (isRecord(value) && value.ok === false)) {
     const code = isRecord(value) && isRecord(value.error) ? value.error.code : undefined;
     if (status === 401 || code === "AUTH_REQUIRED" || code === "IDENTITY_TOKEN_INVALID") {
       throw gallerySubmissionError(GALLERY_ERROR_CODES.AUTH_REQUIRED);
     }
-    if (code === "CONTRIBUTOR_REQUIRED") throw gallerySubmissionError(GALLERY_ERROR_CODES.CONTRIBUTOR_REQUIRED);
+    if (code === "CONTRIBUTOR_REQUIRED" || code === "PERMISSION_REQUIRED") {
+      throw gallerySubmissionError(GALLERY_ERROR_CODES.CONTRIBUTOR_REQUIRED);
+    }
     if (status === 409 || code === "DUPLICATE_SUBMISSION") throw gallerySubmissionError(GALLERY_ERROR_CODES.DUPLICATE_SUBMISSION);
     if (code === "SUBMISSION_COOLDOWN") throw gallerySubmissionError(GALLERY_ERROR_CODES.SUBMISSION_COOLDOWN);
     if (code === "SUBMISSION_PENDING") throw gallerySubmissionError(GALLERY_ERROR_CODES.SUBMISSION_PENDING);
@@ -87,7 +90,7 @@ export function parseGallerySubmissionResponse(status: number, value: unknown): 
     if (status === 404 || status === 405 || status === 501) throw gallerySubmissionError(GALLERY_ERROR_CODES.API_UNAVAILABLE);
     throw gallerySubmissionError(GALLERY_ERROR_CODES.SUBMISSION_FAILED);
   }
-  if (!isRecord(value) || value.ok !== true || !isRecord(value.data)) {
+  if (!isRecord(value) || value.ok !== true || value.error !== undefined || !isRecord(value.data)) {
     throw gallerySubmissionError(GALLERY_ERROR_CODES.RESPONSE_INVALID);
   }
   const { submissionId, status: submissionStatus, workStatus } = value.data;
