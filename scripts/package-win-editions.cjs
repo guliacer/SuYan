@@ -126,6 +126,7 @@ async function main() {
     "", "两个包均不携带作者的素材、账号、API 密钥、设置或日志。",
     "便携版：解压到可写目录后运行 素言.exe。安装版：运行 exe，按向导选择安装位置。",
     "两个包均不含可选依赖：保留 Electron、sharp/libvips、Rust Core 等软件必需运行组件；FFmpeg、本地 NSFW、Real-CUGAN、Real-ESRGAN 和语音模型需在软件内「依赖下载与安装」按需安装，或下载网盘中的离线组件包导入。",
+    "发布页的百度网盘与夸克网盘同时提供本版安装版与便携版的镜像，GitHub 下载慢时可改用网盘。",
     "依赖下载地址：打开软件 →「依赖下载与安装」，按提示在线安装；离线包见依赖信息文件 dependency-sources.json（固定地址，随包内置且长期有效）：",
     "  GitHub 固定引用：https://github.com/guliacer/SuYan/releases/download/dependency-sources/dependency-sources.json",
     "  R2 固定引用：https://updates.guliacer.dpdns.org/suyan-updates/dependency-sources.json",
