@@ -265,7 +265,7 @@ async function main(args = process.argv.slice(2)) {
   console.log(`Verified signatures and local SHA-256 for v${version} (${artifacts.length} versioned objects and latest.json).`);
   if (mode === "--check") return;
   const credentials = readCredentials(bucket);
-  for (const artifact of artifacts) {
+  async function publishArtifact(artifact) {
     const key = `${prefix}/${artifact.relative}`;
     const current = await requestR2(credentials, "HEAD", key);
     if (current.status === 404) await uploadObject(credentials, key, artifact, "public, max-age=31536000, immutable");
@@ -275,6 +275,20 @@ async function main(args = process.argv.slice(2)) {
     if (artifact.relative.endsWith(".zip")) await verifyRange(url, artifact);
     console.log(`Verified R2 HEAD, public SHA-256${artifact.relative.endsWith(".zip") ? " and Range" : ""}: ${artifact.relative}`);
   }
+  // Public downloads are throughput-limited per connection, so a strictly serial loop makes a
+  // multi-hundred-megabyte release take tens of minutes. A small worker pool keeps every
+  // mandatory full-download SHA-256 and Range check exactly as strict, only overlapping them.
+  const publishConcurrency = Math.min(3, artifacts.length);
+  let publishCursor = 0;
+  await Promise.all(
+    Array.from({ length: publishConcurrency }, async () => {
+      while (publishCursor < artifacts.length) {
+        const artifact = artifacts[publishCursor];
+        publishCursor += 1;
+        await publishArtifact(artifact);
+      }
+    })
+  );
   // Version-independent dependency address manifest. Uploaded once and reused by every release;
   // existing content is only replaced when the local source actually changes.
   const dependencyFile = path.join(root, "config", "dependency-sources.json");
