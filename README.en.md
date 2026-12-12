@@ -26,11 +26,11 @@ Keep artwork, videos, prompts, categories, tags, and creative plans together so 
 
 | Source | Available version | Notes |
 | --- | --- | --- |
-| [GitHub Release v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0) | `v0.5.0` | Current stable release; four Windows packages |
-| [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | All four `v0.5.0` packages | Extraction code: `bf8y` |
-| [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a) | All four `v0.5.0` packages | View and download directly |
+| [GitHub Release v0.5.1](https://github.com/guliacer/SuYan/releases/tag/v0.5.1) | `v0.5.1` | Current stable release; installer and portable ZIP |
+| [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | Optional component packages | Extraction code: `bf8y` |
+| [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a) | Optional component packages | View and download directly |
 
-> Note: v0.5.0 is a historical four-package release. Starting with v0.5.1, official releases provide just an installer and a portable ZIP, neither with optional components. When needed, download optional component packages from the release-page cloud drives and install them yourself.
+> Note: v0.5.0 and earlier were four-package releases, kept as historical versions. Starting with v0.5.1, official releases provide just an installer and a portable ZIP, neither with optional components. When needed, download optional component packages from the cloud drives above and install them yourself.
 
 <br />
 
@@ -177,14 +177,14 @@ When the generation task finishes, SuYan sends a completion notification through
 
 ### Use a release build
 
-The current stable release is [v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0) (2026-12-09). See the [changelog](#changelog) for changes since the previous public release, v0.4.6.
+The current stable release is [v0.5.1](https://github.com/guliacer/SuYan/releases/tag/v0.5.1) (2026-12-12). See the [changelog](#changelog) for changes since the previous public release, v0.5.0.
 
-Starting with v0.5.1, official releases provide just two packages — an installer and a portable ZIP — neither with optional components. If needed, download optional component packages from the release-page Baidu or Quark cloud drives and install them yourself. The links below are the packages without optional components from the current stable v0.5.0 release:
+Starting with v0.5.1, official releases provide just two packages — an installer and a portable ZIP — neither with optional components. If needed, download optional component packages from the Baidu or Quark cloud drives above and install them yourself:
 
 | Format | Download |
 | --- | --- |
-| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-lite.exe) |
-| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-lite.zip) |
+| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.1/SuYan-v0.5.1-Installer.exe) |
+| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.1/SuYan-v0.5.1-Portable.zip) |
 
 - **Neither package includes optional components**: They include the Electron, sharp/libvips, Rust Core and speech runtime required to run the app, but not FFmpeg, NSFW, upscaling or speech models.
 - **Install dependencies yourself**: If needed, download FFmpeg, local NSFW (with ONNX Runtime), Real-CUGAN, Real-ESRGAN or sherpa-onnx speech model packages from the cloud drives below and install them yourself following the component instructions. Online image generation requires your own service configuration.
@@ -195,7 +195,7 @@ Mirror downloads are available from cloud drives:
 - [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): choose the installer / portable format by filename.
 - [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA): extraction code `bf8y`.
 
-GitHub uses English asset filenames while the mirrors retain Chinese names. Verify downloads with the channel's [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
+GitHub uses English asset filenames while the mirrors retain Chinese names. Verify downloads with the channel's [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.1/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
 
 Run the installer and choose an installation directory, or extract the portable ZIP to a writable directory and run `素言.exe`. The app creates local `data\` and `logs\` folders on first launch. Before upgrading, quit SuYan and copy the complete existing `data\` folder outside the application directory; restore it after upgrading as needed.
 
@@ -208,7 +208,20 @@ Run the installer and choose an installation directory, or extract the portable 
 
 ## Changelog
 
-### v0.5.0 (2026-12-09 / current stable release)
+### v0.5.1 (2026-12-12 / current stable release)
+
+Changes since `v0.5.0`:
+
+- **Gallery submissions**: Show the server's actual outcome — pending review or published — and stay compatible with older receipts; when the result is unconfirmed, ask users to check Gallery first to avoid duplicate submissions.
+- **Creative canvas**: Panels and the prompt area adapt to window size; large previews show one generation prompt with separate prompt and image copy actions.
+- **Library browsing**: Add persistent NSFW sorting; large previews show every photo in a prompt group with image counts and sequential navigation.
+- **Prompt editing**: Preserve the negative prompt's expanded state when pasting, keeping the parameter section in place.
+- **Delivery**: Official releases ship just an installer and a portable ZIP without optional components; optional components are downloaded from the cloud drives and installed by the user. Dependency links use fixed references, so updates need no reinstall.
+- Minor page refinements.
+
+[Full release notes](docs/releases/v0.5.1.md).
+
+### v0.5.0 (2026-12-09 / historical release)
 
 Changes since `v0.4.6`:
 

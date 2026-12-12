@@ -26,11 +26,11 @@
 
 | 方式 | 可查看版本 | 说明 |
 | --- | --- | --- |
-| [GitHub Release v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0) | `v0.5.0` | 当前正式版本，提供四种 Windows 包 |
-| [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | `v0.5.0` 四版本镜像 | 提取码：`bf8y` |
-| [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a) | `v0.5.0` 四版本镜像 | 直接查看并下载 |
+| [GitHub Release v0.5.1](https://github.com/guliacer/SuYan/releases/tag/v0.5.1) | `v0.5.1` | 当前正式版本，提供安装版与便携版两个包 |
+| [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | 可选依赖组件包 | 提取码：`bf8y` |
+| [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a) | 可选依赖组件包 | 直接查看并下载 |
 
-> 注：v0.5.0 为历史四包版本。自 v0.5.1 起，正式包只有安装版与便携版两个不含可选依赖的包；需要依赖时，请从发布页的百度网盘或夸克网盘下载组件包并自行安装。
+> 注：v0.5.0 及更早为四包版本，已作为历史版本保留。自 v0.5.1 起，正式包只有安装版与便携版两个不含可选依赖的包；需要依赖时，请从上方网盘下载组件包并自行安装。
 
 <br />
 
@@ -178,14 +178,14 @@
 
 ### 使用发布包
 
-当前正式版为 [v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0)（2026-12-09），相较上一公开版 v0.4.6 的变化见[更新日志](#更新日志)。
+当前正式版为 [v0.5.1](https://github.com/guliacer/SuYan/releases/tag/v0.5.1)（2026-12-12），相较上一公开版 v0.5.0 的变化见[更新日志](#更新日志)。
 
-自 v0.5.1 起，正式包只提供**安装版**与**便携版**两个不含可选依赖的包；需要可选依赖时，请从下方百度网盘或夸克网盘下载组件包并自行安装。下表链接为当前正式版 v0.5.0 中不含可选依赖的两个包，用法一致：
+自 v0.5.1 起，正式包只提供**安装版**与**便携版**两个不含可选依赖的包；需要可选依赖时，请从上方百度网盘或夸克网盘下载组件包并自行安装：
 
 | 使用方式 | 下载 |
 | --- | --- |
-| 安装版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-lite.exe) |
-| 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-lite.zip) |
+| 安装版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.1/SuYan-v0.5.1-Installer.exe) |
+| 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.1/SuYan-v0.5.1-Portable.zip) |
 
 - **两个包均不含可选依赖**：包含软件启动必需的 Electron、sharp/libvips、Rust Core 与语音运行时，不预装 FFmpeg、NSFW、超分与语音模型。
 - **依赖自行安装**：需要 FFmpeg、本地 NSFW（含 ONNX Runtime）、Real-CUGAN、Real-ESRGAN 或 sherpa-onnx 语音模型时，请从下方网盘下载对应离线组件包，并按组件说明自行安装。在线 AI 生图仍需自行配置服务。
@@ -196,7 +196,7 @@ GitHub 下载较慢时，可使用网盘镜像：
 - [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a)：按文件名选择安装版 / 便携版。
 - [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA)：提取码 `bf8y`。
 
-GitHub 附件使用英文文件名，网盘保留中文名。下载后可对照对应渠道随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。
+GitHub 附件使用英文文件名，网盘保留中文名。下载后可对照对应渠道随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.1/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。
 
 安装版按向导选择目录后启动；便携版解压到可写目录后运行 `素言.exe`。首次启动会在软件目录创建 `data\` 和 `logs\`。升级前请退出软件，将原目录中完整的 `data\` 文件夹复制到软件目录之外，升级后按需恢复。
 
@@ -209,7 +209,20 @@ GitHub 附件使用英文文件名，网盘保留中文名。下载后可对照�
 
 ## 更新日志
 
-### v0.5.0（2026-12-09 / 当前正式版）
+### v0.5.1（2026-12-12 / 当前正式版）
+
+相较 `v0.5.0`，本版更新如下：
+
+- 画廊投稿：按服务端实际结果显示等待审核或已发布，兼容旧版回执；结果待确认时提示先到画廊核实，避免重复投稿。
+- 创作画布：面板与提示词区随窗口宽高自动适配；大图预览统一展示生成提示词，并分别提供复制提示词和复制图片。
+- 素材浏览：新增 NSFW 排序并记住选择；大图完整展示同组照片与张数，上一张、下一张按组连续浏览。
+- 提示词编辑：粘贴时保留负向提示词的展开状态，参数区位置保持稳定。
+- 交付方式：正式包只提供安装版与便携版两个不含可选依赖的包；可选组件从网盘下载后自行安装。依赖地址采用固定引用，更新后无需重装软件。
+- 部分页面优化。
+
+[完整更新说明](docs/releases/v0.5.1.md)。
+
+### v0.5.0（2026-12-09 / 历史版本）
 
 相较 `v0.4.6`，本版更新如下：
 
