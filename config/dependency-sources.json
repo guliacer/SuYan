@@ -8,7 +8,18 @@
   "onlineInstall": {
     "label": "在线按需安装",
     "releasePage": "https://github.com/guliacer/suyan-components/releases",
-    "description": "在软件内「依赖下载与安装」按需下载 FFmpeg、NSFW、超分与语音组件，无需手动整理文件。"
+    "description": "在软件内「依赖下载与安装」按需下载 FFmpeg、NSFW、超分与语音组件，无需手动整理文件。所有模型均由素言自有发布资产托管，逐文件 SHA-256 校验。"
+  },
+  "componentRepository": {
+    "url": "https://github.com/guliacer/suyan-components",
+    "tags": {
+      "ffmpeg": "ffmpeg-6.0-suyan.1",
+      "nsfw": "nsfw-1.0.0",
+      "real-cugan": "upscale-cugan",
+      "real-esrgan": "upscale-realesrgan",
+      "asr-zipformer-14m-int8": "asr-zipformer-14m-int8",
+      "asr-zipformer-ctc-zh-int8-2025": "asr-zipformer-ctc-zh-int8-2025"
+    }
   },
   "fixedReferences": {
     "github": "https://github.com/guliacer/SuYan/releases/download/dependency-sources/dependency-sources.json",

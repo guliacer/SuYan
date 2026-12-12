@@ -8,7 +8,8 @@ export type UpscaleArtifact = {
   url: string;
 };
 
-const realCuganBaseUrl = "https://real-cugan.webgpu.me/models";
+// 超分模型改由素言自有发布资产托管；文件名与 SHA-256 保持不变，客户端校验逻辑不变。
+const realCuganBaseUrl = "https://github.com/guliacer/suyan-components/releases/download/upscale-cugan";
 
 export const REAL_CUGAN_ARTIFACTS: readonly UpscaleArtifact[] = [
   artifact("cugan-2x-no-denoise", "up2x-latest-no-denoise-fixed512.onnx", 5_148_509, "bb553bc4e29c59916d0e87a97b4e211095ca7fbea3863b20a4f3b05a4e1721c2"),
@@ -29,7 +30,7 @@ export const REAL_ESRGAN_ARTIFACT = {
   fileName: "realesrgan-ncnn-vulkan-20220424-windows.zip",
   byteSize: 45_474_481,
   sha256: "abc02804e17982a3be33675e4d471e91ea374e65b70167abc09e31acb412802d",
-  url: "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip",
+  url: "https://github.com/guliacer/suyan-components/releases/download/upscale-realesrgan/realesrgan-ncnn-vulkan-20220424-windows.zip",
 } as const;
 
 export const REAL_ESRGAN_REQUIRED_FILES = [

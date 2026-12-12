@@ -17,7 +17,9 @@ export type AsrModelDefinition = {
   }>;
 };
 
-const hf = (repo: string, file: string) => `https://hf-mirror.com/${repo}/resolve/main/${file}`;
+// 语音模型改由素言自有发布资产托管；单文件名与 SHA-256 保持不变，客户端校验逻辑不变。
+const asrRelease = (tag: string, file: string) =>
+  `https://github.com/guliacer/suyan-components/releases/download/${tag}/${file}`;
 
 export const ASR_MODEL_DEFINITIONS: Record<AsrModelId, AsrModelDefinition> = {
   "zipformer-14m-int8": {
@@ -30,22 +32,22 @@ export const ASR_MODEL_DEFINITIONS: Record<AsrModelId, AsrModelDefinition> = {
     files: [
       {
         name: "encoder-epoch-99-avg-1.int8.onnx",
-        url: hf("csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23", "encoder-epoch-99-avg-1.int8.onnx"),
+        url: asrRelease("asr-zipformer-14m-int8", "encoder-epoch-99-avg-1.int8.onnx"),
         sha256: "1c556ea57cec304e55ec4b72e52c1cc098bb01476ed7d90f3de939fe126487b1",
       },
       {
         name: "decoder-epoch-99-avg-1.int8.onnx",
-        url: hf("csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23", "decoder-epoch-99-avg-1.int8.onnx"),
+        url: asrRelease("asr-zipformer-14m-int8", "decoder-epoch-99-avg-1.int8.onnx"),
         sha256: "22f123bb8cba9b38974b3df18a3f45e7081f4985ebb2e075d9f21f618c468bbf",
       },
       {
         name: "joiner-epoch-99-avg-1.int8.onnx",
-        url: hf("csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23", "joiner-epoch-99-avg-1.int8.onnx"),
+        url: asrRelease("asr-zipformer-14m-int8", "joiner-epoch-99-avg-1.int8.onnx"),
         sha256: "a7cf9d82757bdcf786059454495a9ca95e4bd7347f72473fc08d794475c36169",
       },
       {
         name: "tokens.txt",
-        url: hf("csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23", "tokens.txt"),
+        url: asrRelease("asr-zipformer-14m-int8", "tokens.txt"),
         sha256: "8b294db9045d6e5f94647f4c1eec1af4da143a75053c399611444b378ff966ac",
       },
     ],
@@ -60,17 +62,17 @@ export const ASR_MODEL_DEFINITIONS: Record<AsrModelId, AsrModelDefinition> = {
     files: [
       {
         name: "model.int8.onnx",
-        url: hf("csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03", "model.int8.onnx"),
+        url: asrRelease("asr-zipformer-ctc-zh-int8-2025", "model.int8.onnx"),
         sha256: "e291b9c468b651e2697caa09bc684326c3addc6a019e78eb537cfd1a8248ca07",
       },
       {
         name: "tokens.txt",
-        url: hf("csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03", "tokens.txt"),
+        url: asrRelease("asr-zipformer-ctc-zh-int8-2025", "tokens.txt"),
         sha256: "6fed8c6c248516f38e7faa19404b57413e8ce259f1cbc1fa4aebc86eac32fdfd",
       },
       {
         name: "bbpe.model",
-        url: hf("csukuangfj/sherpa-onnx-zipformer-ctc-zh-int8-2025-07-03", "bbpe.model"),
+        url: asrRelease("asr-zipformer-ctc-zh-int8-2025", "bbpe.model"),
         sha256: "503204e0690eff065e30d0e01898c9ab06d0e6dc376a741eb6846198f95b2f82",
       },
     ],
