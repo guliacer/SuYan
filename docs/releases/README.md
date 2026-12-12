@@ -49,7 +49,7 @@ pnpm check:release-notes:remote
 
 ## 新版本引导与自动更新提醒质检
 
-推送、创建标签 / Release 和四版本交付前，必须主动执行 `pnpm check:release-experience`，不等待用户提醒。它校验当版 `releaseExperience.json`、功能步骤、真实界面锚点与中英文文案，并运行渲染端 / Electron 类型检查；测试文件已按 2026-12-01 用户要求清理。下一版本缺少引导登记时会中止。`.githooks/pre-push`、`pnpm package:win:release` 和 `pnpm package:win:editions` 均自动执行完整质检；`--static` 仅供开发排查，不能用于替代发布质检。
+推送、创建标签 / Release 和双版本交付前，必须主动执行 `pnpm check:release-experience`，不等待用户提醒。它校验当版 `releaseExperience.json`、功能步骤、真实界面锚点与中英文文案，并运行渲染端 / Electron 类型检查；测试文件已按 2026-12-01 用户要求清理。下一版本缺少引导登记时会中止。`.githooks/pre-push`、`pnpm package:win:release` 和 `pnpm package:win:editions` 均自动执行完整质检；`--static` 仅供开发排查，不能用于替代发布质检。
 
 新功能须同时登记到 `src/features/library/components/releaseExperience.json` 和本版 Release 正文的 `release-experience` 隐藏主题标记；修订引导写入 `updatedGuideIds`，不清空无变化的旧引导。中文 / English、升级后的首次欢迎、跳过 / 重看、真实控件定位、忽略当前版本后下一版再提醒都需实际检查，详见项目打包规则 R14。
 

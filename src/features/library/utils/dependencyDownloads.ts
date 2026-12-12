@@ -1,5 +1,6 @@
 import type { SuyanApi } from "@/types/suyanApi";
 import type { BuiltinModuleId } from "./moduleRegistry";
+import dependencySources from "../../../../config/dependency-sources.json";
 
 export type DependencySetupKind = "ffmpeg" | "sharp" | "nsfw" | "real-cugan" | "real-esrgan" | "asr";
 
@@ -47,10 +48,17 @@ export const DEPENDENCY_SETUP_ITEMS: readonly DependencySetupItem[] = [
   },
 ];
 
+/**
+ * 依赖地址唯一来源为 config/dependency-sources.json；构建期内联，发布脚本引用同一份。
+ * 网盘地址变更时只需更新该 JSON（及 GitHub / R2 上的固定副本），无需重新发版。
+ */
 export const DEPENDENCY_DOWNLOAD_SOURCES = {
-  quark: { label: "夸克网盘", url: "https://pan.quark.cn/s/6b2fd0d256f5" },
-  baidu: { label: "百度网盘", url: "https://pan.baidu.com/s/1-4DK0odz7_vsMUp_Y1eEuA", extractionCode: "hoc9" },
+  quark: dependencySources.sources.quark,
+  baidu: dependencySources.sources.baidu,
 } as const;
+
+export const ONLINE_INSTALL_SOURCE = dependencySources.onlineInstall;
+export const DEPENDENCY_FIXED_REFERENCES = dependencySources.fixedReferences;
 
 export type DependencyDownloadSourceId = keyof typeof DEPENDENCY_DOWNLOAD_SOURCES;
 

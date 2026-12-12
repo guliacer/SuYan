@@ -6,7 +6,9 @@
     "canvas",
     "canvasResult",
     "home",
-    "mediaViewer"
+    "mediaViewer",
+    "voiceSettings",
+    "about"
   ],
   "highlights": [
     {
@@ -48,6 +50,20 @@
       "requiredTargets": [
         "gallery-sort",
         "media-viewer-prompt-group"
+      ]
+    },
+    {
+      "id": "dependency-fixed-sources",
+      "icon": "sliders",
+      "title": "依赖自行安装与固定下载地址",
+      "description": "正式包只含安装版与便携版且不带可选依赖；在「依赖下载与安装」按需安装组件或从网盘导入。所有依赖地址来自固定信息文件，随应用内置并在 GitHub 与更新源各有固定引用，地址更新无需重新安装软件。",
+      "guideIds": [
+        "voiceSettings",
+        "about"
+      ],
+      "requiredTargets": [
+        "dependency-manual-setup",
+        "about-update"
       ]
     }
   ]

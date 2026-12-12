@@ -1790,6 +1790,7 @@ async function main() {
   fs.writeFileSync(updateConfigTemp, JSON.stringify({ schemaVersion: 1, manifestBaseUrl: updateBaseUrl }, null, 2) + "\n", "utf8");
   fs.renameSync(updateConfigTemp, updateConfigPath);
   fs.copyFileSync(path.join(projectRoot, "config", "update-backup-sources.json"), path.join(stageDir, "suyan-update-backup-sources.json"));
+  fs.copyFileSync(path.join(projectRoot, "config", "dependency-sources.json"), path.join(stageDir, "suyan-dependency-sources.json"));
   const obfuscationSummary = obfuscateDirectory(path.join(stageDir, "dist-electron"));
   const removedStageMaps = removeStageSourceMaps(stageDir);
   // Signed third-party component files must remain byte-identical to their manifests.
@@ -1874,6 +1875,10 @@ async function main() {
         {
           from: "suyan-update-backup-sources.json",
           to: "suyan-update-backup-sources.json",
+        },
+        {
+          from: "suyan-dependency-sources.json",
+          to: "suyan-dependency-sources.json",
         },
         ...(asrRuntimeAvailable
           ? [

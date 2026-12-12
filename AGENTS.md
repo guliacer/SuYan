@@ -59,11 +59,11 @@ W:\提示词\.codex\rules\10-问题与解决方案记录.md
 后续每次修改项目代码后，必须在完成就近验证后自动执行 `pnpm package:win`。开发阶段该命令只更新 `release\win-unpacked\素言.exe` 与 `resources\app.asar`，不生成 NSIS 安装版或 Portable ZIP；交付说明中必须明确报告快速打包是否成功以及产物更新时间。准备推送 GitHub 或创建正式 Release 时，才执行 `pnpm package:win:release` 生成全量安装包和 ZIP。若打包失败，必须说明失败原因和下一步处理方式，不得只停留在 `pnpm build`。打包前确认 `package.json` version 高于已发布版本，产物不得覆盖旧版 Release 附件。
 
 
-## 完整依赖打包范围（后续所有打包适用）
-完整依赖版必须包含组件管理的六类依赖：FFmpeg、sharp/libvips、本地 NSFW、Real-CUGAN、Real-ESRGAN、sherpa-onnx。Real-CUGAN 与 Real-ESRGAN 带齐当前全部模型；**语音只预装最小 Zipformer 14M int8（`zipformer-14m-int8`）**，较大语音模型保留按需下载能力。新开发包同样只预装最小语音模型，但保留用户已经安装的大模型。构建前和成品解包后均检查，任何一类漏项或校验失败即中止，不得称完整依赖包。完整要求见 `.codex/rules/07-打包与交付规范.md` R16。
+## 依赖交付方式（后续所有打包适用）
+正式包只提供安装版与便携版两个**不含可选依赖**的包，不再打包“完整依赖版”。Electron、sharp/libvips、Rust Core 与语音运行时等必需运行组件随包内置；FFmpeg、本地 NSFW、Real-CUGAN、Real-ESRGAN、语音模型等可选依赖不随包提供。用户需要时，必须自行从发布页的百度网盘或夸克网盘下载对应组件包，再按组件说明手动安装；软件内「依赖下载与安装」页面可提供已下载组件的导入与安装说明，但不能替代网盘下载。发布文案、软件内更新弹窗和网页必须写明网盘地址、提取码（如有）及自行安装方式。完整规则见 `.codex/rules/07-打包与交付规范.md` R16。
 
 ## Cloudflare R2 发布保留与自检
-每次发布 CF 更新必须使用 `pnpm updates:publish-r2 --activate`：完整包上传校验、新清单激活并验证成功后，自动删除 R2 中的旧版本和 `qa-*/` 临时发布目录，只保留在线最新版本的 `latest.json`、两份渠道清单和四个完整包。发布交付前必须主动执行 `pnpm check:r2-retention`；清理或自检失败即视为 R2 发布未完成，不得跳过或只口头确认。可用 `pnpm updates:prune-r2` 重试清理。历史增量清单须先迁移到已验证的完整包后再清理在用旧基线；不影响 GitHub 历史 Release。完整规则见 `.codex/rules/07-打包与交付规范.md` R15。
+每次发布 CF 更新必须使用 `pnpm updates:publish-r2 --activate`：安装包上传校验、新清单激活并验证成功后，自动删除 R2 中的旧版本和 `qa-*/` 临时发布目录，只保留在线最新版本的 `latest.json`、两份渠道清单和两个安装包。发布交付前必须主动执行 `pnpm check:r2-retention`；清理或自检失败即视为 R2 发布未完成，不得跳过或只口头确认。可用 `pnpm updates:prune-r2` 重试清理。历史增量清单须先迁移到已验证的完整包后再清理在用旧基线；不影响 GitHub 历史 Release。完整规则见 `.codex/rules/07-打包与交付规范.md` R15。
 
 ## 本地收件服务（ComfyUI 发送到素言）
 

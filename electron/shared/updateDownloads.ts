@@ -1,8 +1,6 @@
 export const UPDATE_PACKAGE_OPTIONS = [
-  { id: "lite-installer", edition: "lite", kind: "installer", title: "安装版 · 无依赖", description: "适合已有组件或按需下载组件；运行安装程序，选择原软件目录即可升级。" },
-  { id: "lite-portable", edition: "lite", kind: "portable", title: "便携版 · 无依赖", description: "无需安装，不含可选组件；退出软件后解压到原目录，保留 data 和 logs。" },
-  { id: "full-installer", edition: "full", kind: "installer", title: "安装版 · 完整依赖", description: "附带本地媒体与识别组件；运行安装程序，选择原软件目录即可升级。" },
-  { id: "full-portable", edition: "full", kind: "portable", title: "便携版 · 完整依赖", description: "无需安装，附带可选组件；退出软件后解压到原目录，保留 data 和 logs。" },
+  { id: "lite-installer", edition: "lite", kind: "installer", title: "安装版", description: "运行安装程序，选择原软件目录即可升级。不含可选依赖，安装后可在软件内按需下载。" },
+  { id: "lite-portable", edition: "lite", kind: "portable", title: "便携版", description: "无需安装；退出软件后解压到原目录，保留 data 和 logs。不含可选依赖，可按需下载。" },
 ] as const;
 
 export type UpdatePackageOption = (typeof UPDATE_PACKAGE_OPTIONS)[number];
@@ -17,11 +15,11 @@ export type AppUpdateDownload = {
 };
 
 export function updatePackageFileName(version: string, option: Pick<UpdatePackageOption, "edition" | "kind">): string {
-  return `素言-v${version}-${option.kind === "installer" ? "安装版" : "便携版"}-${option.edition === "full" ? "完整依赖" : "无依赖"}.${option.kind === "installer" ? "exe" : "zip"}`;
+  return `素言-v${version}-${option.kind === "installer" ? "安装版" : "便携版"}.${option.kind === "installer" ? "exe" : "zip"}`;
 }
 
 export function normalizeUpdateDownloads(input: unknown, version: string): AppUpdateDownload[] {
-  if (!Array.isArray(input) || input.length > 4 || !/^\d+\.\d+\.\d+$/.test(version)) return [];
+  if (!Array.isArray(input) || input.length > 2 || !/^\d+\.\d+\.\d+$/.test(version)) return [];
   const result: AppUpdateDownload[] = [];
   for (const value of input) {
     if (!value || typeof value !== "object") continue;

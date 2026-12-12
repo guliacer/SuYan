@@ -76,7 +76,7 @@ function validateManifest(input: unknown, channel: SuyanUpdateChannel): UpdateMa
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new AppError("UPDATE_MANIFEST_INVALID", "更新版本号无效。");
   // Older signed manifests remain readable for version detection; patch fields are ignored.
   const downloads = normalizeUpdateDownloads(input.downloads, version);
-  if (input.downloads !== undefined && (downloads.length !== 4 || downloads.some((item) => !item.sha256))) throw new AppError("UPDATE_MANIFEST_INVALID", "四种完整包下载信息不完整。");
+  if (input.downloads !== undefined && (downloads.length !== 2 || downloads.some((item) => !item.sha256))) throw new AppError("UPDATE_MANIFEST_INVALID", "安装包与便携版下载信息不完整。");
   const backups = normalizeBackupSources(input.backupSources);
   const fallback = getAppUpdateBackupSources();
   let githubReleaseUrl = "https://github.com/guliacer/SuYan/releases";
@@ -104,7 +104,7 @@ export async function checkForSignedAppUpdate(): Promise<import("./updateChecker
     const available = compareSemver(payload.version, currentVersion) > 0;
     return { status: available ? "update_available" : "up_to_date", currentVersion, latestVersion: payload.version,
       releaseName: null, releaseUrl: payload.githubReleaseUrl, publishedAt: payload.publishedAt || null,
-      message: available ? "发现素言 v" + payload.version + "，请选择完整包下载并安装。" : "素言 v" + currentVersion + " 已是当前版本。",
+      message: available ? "发现素言 v" + payload.version + "，请选择安装包下载并安装。" : "素言 v" + currentVersion + " 已是当前版本。",
       source: "r2-manifest", channel: payload.channel, downloads: payload.downloads, backupSources: payload.backupSources, releaseNotes: payload.releaseNotes };
   } catch (error) { logger.info("network", "signed-update-check:fallback", { message: error instanceof Error ? error.message : "unknown" }); return null; }
 }

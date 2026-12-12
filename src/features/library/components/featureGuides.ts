@@ -285,7 +285,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
       { title: "确认当前版本", description: "反馈问题或核对发布内容时，先查看软件名称和版本号。", target: '[data-feature-guide="about-version"]' },
       { title: "访问项目介绍网址", description: "在关于窗口打开项目介绍网址，了解素言的功能与主要用法；首次欢迎引导中也提供了同一入口。", target: '[data-feature-guide="about-project"]' },
       { title: "查看最新更新日志", description: "最新日志置顶展开，旧版本按倒序折叠；向下滚动并点击版本可查看历史改动。下方可重新查看功能引导。", target: '[data-feature-guide="about-features"]' },
-      { title: "检查更新或打开网盘", description: "点击“检查更新”后，可选择无依赖或完整依赖的安装版、便携版下载，自行安装到原软件目录。可跳过中间版本；发布页与网盘入口继续保留，百度链接携带提取码。", target: '[data-feature-guide="about-update"]' },
+      { title: "检查更新或打开网盘", description: "点击“检查更新”后，可下载安装版或便携版，自行安装到原软件目录。两个包均不含可选依赖，可在软件内「依赖下载与安装」按需安装；可跳过中间版本。发布页与网盘入口继续保留，百度链接携带提取码。", target: '[data-feature-guide="about-update"]' },
     ],
   },
   "voiceInput": {
@@ -336,7 +336,7 @@ export const featureGuideDefinitions: Record<FeatureGuideId, FeatureGuideDefinit
       },
       {
         "title": "安装或导入语音模型",
-        "description": "未安装模型可在线下载安装。也可以在“依赖下载与安装”区域打开夸克或百度网盘，离线导入组件，或把模型文件夹放入语音目录后点击“扫描并安装”；下载入口与放置位置都在同一区域。",
+        "description": "未安装模型可在线下载安装。也可以在“依赖下载与安装”区域打开夸克或百度网盘，离线导入组件，或把模型文件夹放入语音目录后点击“扫描并安装”。网盘地址来自随应用内置的依赖信息文件，并在 GitHub 与更新源各有一份固定引用，地址更新不必等新版本；下载入口与放置位置都在同一区域。",
         "target": "[data-feature-guide=\"dependency-manual-setup\"], [data-feature-guide=\"asr-model-import\"], [data-feature-guide=\"asr-model-manager\"]"
       },
       {

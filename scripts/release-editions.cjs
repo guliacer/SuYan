@@ -13,11 +13,9 @@ function resolveReleaseEdition(value) {
 }
 
 function releaseArtifactName(edition, installer = false) {
-  edition = resolveReleaseEdition(edition);
-  if (!edition) {
-    return installer ? "${productName}-Setup-${version}.${ext}" : "${productName}-Portable-${version}.${ext}";
-  }
-  return `\${productName}-v\${version}-${installer ? "安装版" : "便携版"}-${edition === "full" ? "完整依赖" : "无依赖"}.\${ext}`;
+  // 发布包不再区分依赖版本：只提供安装版与便携版两个不带可选依赖的包，依赖由用户在软件内按需安装。
+  // edition 参数保留以兼容现有调用方，但不再影响产物命名。
+  return `\${productName}-v\${version}-${installer ? "安装版" : "便携版"}.\${ext}`;
 }
 
 function componentDefinitions(config) {

@@ -110,19 +110,32 @@ async function loadActiveRelease(options) {
     if (manifest.updateMethod !== "manual-full" || (manifest.patches?.length ?? 0) !== 0 || (manifest.binaryPatches?.length ?? 0) !== 0) {
       throw new Error("R2 retention requires an activated manual-full release; legacy incremental releases may still depend on older versions. Publish and verify the new complete packages before pruning.");
     }
-    if (!Array.isArray(manifest.downloads) || manifest.downloads.length !== 4) throw new Error("The active release must contain all four complete packages.");
+    if (!Array.isArray(manifest.downloads) || manifest.downloads.length !== 2) throw new Error("The active release must contain both dependency-free packages.");
     register(relative, manifestResponse.body.length, ref.manifestSha256);
     const seen = new Set();
     for (const entry of manifest.downloads) {
-      if (!entry || !["lite", "full"].includes(entry.edition) || !channels.includes(entry.kind) || entry.id !== entry.edition + "-" + entry.kind || seen.has(entry.id)) throw new Error("Invalid active complete package option.");
+      if (!entry || entry.edition !== "lite" || !channels.includes(entry.kind) || entry.id !== entry.edition + "-" + entry.kind || seen.has(entry.id)) throw new Error("Invalid active complete package option.");
       seen.add(entry.id);
-      const name = "素言-v" + index.version + "-" + (entry.kind === "installer" ? "安装版" : "便携版") + "-" + (entry.edition === "full" ? "完整依赖" : "无依赖") + (entry.kind === "installer" ? ".exe" : ".zip");
+      const name = "素言-v" + index.version + "-" + (entry.kind === "installer" ? "安装版" : "便携版") + (entry.kind === "installer" ? ".exe" : ".zip");
       const packageRelative = "releases/v" + index.version + "/packages/" + name;
       if (entry.fileName !== name || relativeUrl(entry.url, target.baseUrl) !== packageRelative) throw new Error("Invalid active complete package URL.");
       register(packageRelative, entry.bytes, entry.sha256);
     }
   }
-  if (keep.size !== 7) throw new Error("Expected latest.json, two channel manifests and four complete packages.");
+  // Version-independent dependency address manifest: must exist, be valid JSON, and stay publicly readable.
+  // Its content is allowed to change without a release, so verify shape rather than pinning a hash.
+  const depRelative = "dependency-sources.json";
+  const depResponse = await requestR2(credentials, "GET", target.prefix + "/" + depRelative);
+  if (depResponse.status !== 200) throw new Error("The dependency address manifest is missing from R2.");
+  let depPayload;
+  try { depPayload = JSON.parse(depResponse.body.toString("utf8")); } catch { throw new Error("The dependency address manifest is not valid JSON."); }
+  if (!depPayload || depPayload.schemaVersion !== 1 || depPayload.product !== "suyan" ||
+      !depPayload.sources || typeof depPayload.sources.quark?.url !== "string" || typeof depPayload.sources.baidu?.url !== "string") {
+    throw new Error("The dependency address manifest has an invalid shape.");
+  }
+  const depArtifact = { key: target.prefix + "/" + depRelative, relative: depRelative, bytes: depResponse.body.length, sha256: sha256(depResponse.body) };
+  keep.set(depArtifact.key, depArtifact);
+  if (keep.size !== 6) throw new Error("Expected latest.json, two channel manifests, two complete packages and the dependency address manifest.");
   for (const artifact of keep.values()) {
     verifyHead(await requestR2(credentials, "HEAD", artifact.key), artifact);
     if (artifact.relative.endsWith(".json")) await verifyPublic(new URL(artifact.relative, target.baseUrl + "/"), artifact);

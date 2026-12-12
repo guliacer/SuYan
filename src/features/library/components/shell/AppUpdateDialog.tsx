@@ -91,7 +91,7 @@ export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary"><Download size={20} /></span>
           <div className="min-w-0">
             <h2 className="text-lg font-semibold" id="app-update-dialog-title">{t("发现新版本")}</h2>
-            <p className="mt-1 text-xs text-muted">{t("选择适合自己的完整包，下载后自行安装。")}</p>
+            <p className="mt-1 text-xs text-muted">{t("选择安装包或便携版，下载后自行安装。")}</p>
           </div>
         </div>
         <DialogCloseButton onClick={onClose} />
@@ -103,14 +103,14 @@ export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
             <span className="shrink-0 text-primary" aria-hidden="true">→</span>
             <div className="text-right"><p className="text-xs font-medium text-muted">{t("最新版本")}</p><p className="mt-1 inline-flex rounded-full bg-primary-soft px-3 py-1 text-sm font-semibold text-primary">{latestVersion}</p></div>
           </div>
-          <p className="text-xs leading-5 text-muted">{t("可跳过中间版本，直接下载最新完整包；不会自动安装或重启软件。")}</p>
+          <p className="text-xs leading-5 text-muted">{t("可跳过中间版本，直接下载最新版本；不会自动安装或重启软件。")}</p>
           <div className="grid gap-2">
             <h3 className="text-xs font-semibold">{t("更新日志")}</h3>
             <ReleaseNotesHistory currentVersion={update.currentVersion} latest={update.latestVersion ? { version: update.latestVersion, notes: update.releaseNotes ?? "" } : null} />
           </div>
         </section>
-        <section className="grid gap-2" aria-label={t("选择完整包")}>
-          <h3 className="text-sm font-semibold">{t("选择完整包")}</h3>
+        <section className="grid gap-2" aria-label={t("选择安装包")}>
+          <h3 className="text-sm font-semibold">{t("选择安装包")}</h3>
           <div className="grid gap-2 sm:grid-cols-2">
             {UPDATE_PACKAGE_OPTIONS.map((option) => {
               const download = update.downloads?.find((item) => item.id === option.id);
@@ -126,8 +126,8 @@ export function AppUpdateDialog({ update, onClose }: AppUpdateDialogProps) {
               );
             })}
           </div>
-          {(update.downloads?.length ?? 0) < 4 ? <p className="text-xs leading-5 text-muted">{t("部分完整包暂无直链，可前往发布页或网盘选择下载。")}</p> : null}
-          <p className="text-xs leading-5 text-muted">{t("已有组件可选择无依赖版；完整依赖版附带本地媒体与识别组件。")}</p>
+          {(update.downloads?.length ?? 0) < 2 ? <p className="text-xs leading-5 text-muted">{t("安装包暂无直链，可前往发布页或网盘选择下载。")}</p> : null}
+          <p className="text-xs leading-5 text-muted">{t("两个安装包均不含可选依赖；下载后可在软件内「依赖下载与安装」按需安装 FFmpeg、超分、识别与语音等组件，也可从网盘导入离线依赖包。")}</p>
           <p className="text-xs leading-5 text-muted">{t("安装版选择原软件目录；便携版退出软件后解压到原目录，保留 data 和 logs 文件夹。")}</p>
         </section>
         {openedDownload ? <p className="rounded-lg bg-primary-soft px-3 py-2 text-xs leading-5 text-primary" role="status">{t("下载链接已打开，请在浏览器中完成下载后自行安装。")}</p> : null}

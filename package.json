@@ -27,6 +27,8 @@
     "updates:publish-r2": "node scripts/publish-updates-r2.cjs",
     "updates:prune-r2": "node scripts/publish-updates-r2.cjs --prune",
     "check:r2-retention": "node scripts/publish-updates-r2.cjs --check-retention",
+    "dependencies:publish": "node scripts/publish-dependency-sources.cjs",
+    "dependencies:check": "node scripts/publish-dependency-sources.cjs --check",
     "components:sign-nsfw": "node scripts/components/sign-nsfw-release.cjs sign",
     "components:sign-asr": "node scripts/components/sign-asr-release.cjs sign",
     "protect:electron": "node scripts/obfuscate-electron.cjs dist-electron",

@@ -214,13 +214,13 @@ async function readRelease(delivery, version, base) {
     const raw = fs.readFileSync(full);
     if (sha256(raw) !== ref.manifestSha256.toLowerCase()) throw new Error(`Local manifest hash does not match latest.json: ${channel}`);
     const manifest = verifyEnvelope(raw);
-    if (manifest.schemaVersion !== 1 || manifest.product !== "suyan" || manifest.version !== version || manifest.channel !== channel || manifest.updateMethod !== "manual-full" || !Array.isArray(manifest.downloads) || manifest.downloads.length !== 4 || (manifest.patches?.length ?? 0) !== 0 || (manifest.binaryPatches?.length ?? 0) !== 0) throw new Error("Expected a manual full-package release: " + channel);
+    if (manifest.schemaVersion !== 1 || manifest.product !== "suyan" || manifest.version !== version || manifest.channel !== channel || manifest.updateMethod !== "manual-full" || !Array.isArray(manifest.downloads) || manifest.downloads.length !== 2 || (manifest.patches?.length ?? 0) !== 0 || (manifest.binaryPatches?.length ?? 0) !== 0) throw new Error("Expected a manual full-package release: " + channel);
     register(name, full, raw.length, sha256(raw));
     const seen = new Set();
     for (const entry of manifest.downloads) {
-      if (!entry || !["lite", "full"].includes(entry.edition) || !channels.includes(entry.kind) || entry.id !== entry.edition + "-" + entry.kind || seen.has(entry.id)) throw new Error("Invalid or duplicate package option.");
+      if (!entry || entry.edition !== "lite" || !channels.includes(entry.kind) || entry.id !== entry.edition + "-" + entry.kind || seen.has(entry.id)) throw new Error("Invalid or duplicate package option.");
       seen.add(entry.id);
-      const expectedName = "素言-v" + version + "-" + (entry.kind === "installer" ? "安装版" : "便携版") + "-" + (entry.edition === "full" ? "完整依赖" : "无依赖") + (entry.kind === "installer" ? ".exe" : ".zip");
+      const expectedName = "素言-v" + version + "-" + (entry.kind === "installer" ? "安装版" : "便携版") + (entry.kind === "installer" ? ".exe" : ".zip");
       const relative = "releases/v" + version + "/packages/" + expectedName;
       if (entry.fileName !== expectedName || !Number.isSafeInteger(entry.bytes) || entry.bytes <= 0 || !hashPattern.test(entry.sha256 || "") || localPathForUrl(entry.url, base) !== relative) throw new Error("Invalid complete package metadata: " + entry.id);
       const packageFile = relativeFile(delivery, expectedName);
@@ -275,6 +275,21 @@ async function main(args = process.argv.slice(2)) {
     if (artifact.relative.endsWith(".zip")) await verifyRange(url, artifact);
     console.log(`Verified R2 HEAD, public SHA-256${artifact.relative.endsWith(".zip") ? " and Range" : ""}: ${artifact.relative}`);
   }
+  // Version-independent dependency address manifest. Uploaded once and reused by every release;
+  // existing content is only replaced when the local source actually changes.
+  const dependencyFile = path.join(root, "config", "dependency-sources.json");
+  const dependencyRaw = fs.readFileSync(dependencyFile);
+  const dependencyArtifact = { relative: "dependency-sources.json", full: dependencyFile, bytes: dependencyRaw.length, sha256: sha256(dependencyRaw) };
+  const dependencyKey = `${prefix}/${dependencyArtifact.relative}`;
+  const dependencyCurrent = await requestR2(credentials, "HEAD", dependencyKey);
+  if (dependencyCurrent.status === 404) {
+    await uploadObject(credentials, dependencyKey, dependencyArtifact, "public, max-age=300");
+  } else {
+    verifyObjectHead(dependencyCurrent, dependencyArtifact, dependencyKey);
+  }
+  const dependencyUrl = publicUrl(baseUrl, dependencyArtifact.relative);
+  await readPublicObject(dependencyUrl, dependencyArtifact);
+  console.log(`Verified dependency address manifest (fixed URL): ${dependencyArtifact.relative}`);
   if (mode === "--activate") {
     const key = `${prefix}/latest.json`;
     const current = await requestR2(credentials, "GET", key);

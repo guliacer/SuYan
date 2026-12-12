@@ -38,7 +38,10 @@ async function generate({ deliveryDir, baseUrl } = {}) {
   const output = path.join(delivery, "updates");
   if (fs.existsSync(output)) throw new Error("Update output already exists; do not replace signed release metadata.");
   const downloads = [];
-  for (const edition of ["lite", "full"]) for (const kind of ["installer", "portable"]) {
+  // 发布包不再区分依赖版本：每个通道只提供安装版与便携版两个不带可选依赖的包。
+  // edition 固定为 lite 仅为兼容现有客户端下载项 id（lite-installer / lite-portable）。
+  const edition = "lite";
+  for (const kind of ["installer", "portable"]) {
     const fileName = releaseArtifactName(edition, kind === "installer").replace("${productName}", pkg.build.productName).replace("${version}", version).replace("${arch}", "x64").replace("${ext}", kind === "installer" ? "exe" : "zip");
     const file = path.join(delivery, fileName);
     const stat = fs.lstatSync(file);
@@ -46,12 +49,21 @@ async function generate({ deliveryDir, baseUrl } = {}) {
     downloads.push({ id: edition + "-" + kind, edition, kind, fileName, url: updateUrl(base, "releases/v" + version + "/packages/" + fileName), bytes: stat.size, sha256: await hashFile(file) });
   }
   const backupSources = JSON.parse(fs.readFileSync(path.join(projectRoot, "config", "update-backup-sources.json"), "utf8"));
+  const dependencySources = JSON.parse(fs.readFileSync(path.join(projectRoot, "config", "dependency-sources.json"), "utf8"));
+  // Fixed, version-independent references to the dependency address manifest on GitHub and R2.
+  // backupSources stays embedded for backward compatibility with older clients.
+  const dependencySourcesRef = {
+    version: dependencySources.schemaVersion,
+    sources: dependencySources.sources,
+    onlineInstall: dependencySources.onlineInstall,
+    fixed: dependencySources.fixedReferences,
+  };
   const notesFile = path.join(projectRoot, "docs", "releases", "v" + version + ".md");
   const releaseNotes = fs.readFileSync(notesFile, "utf8").slice(0, 80000);
   const publishedAt = new Date().toISOString();
   const latestChannels = {};
   for (const channel of channels) {
-    const payload = { schemaVersion: 1, product: "suyan", channel, version, updateMethod: "manual-full", publishedAt, releaseNotes, downloads, backupSources, githubReleaseUrl: "https://github.com/guliacer/SuYan/releases/tag/v" + version };
+    const payload = { schemaVersion: 1, product: "suyan", channel, version, updateMethod: "manual-full", publishedAt, releaseNotes, downloads, backupSources, dependencySources: dependencySourcesRef, githubReleaseUrl: "https://github.com/guliacer/SuYan/releases/tag/v" + version };
     const relative = "releases/v" + version + "/" + channel + "/manifest.json";
     const meta = await writeSignedJson(path.join(output, relative), payload, privateKey);
     latestChannels[channel] = { manifestUrl: updateUrl(base, relative), manifestSha256: meta.sha256 };

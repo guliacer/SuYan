@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "product": "suyan",
+  "sources": {
+    "quark": { "label": "夸克网盘", "url": "https://pan.quark.cn/s/6b2fd0d256f5" },
+    "baidu": { "label": "百度网盘", "url": "https://pan.baidu.com/s/1-4DK0odz7_vsMUp_Y1eEuA", "extractionCode": "hoc9" }
+  },
+  "onlineInstall": {
+    "label": "在线按需安装",
+    "releasePage": "https://github.com/guliacer/suyan-components/releases",
+    "description": "在软件内「依赖下载与安装」按需下载 FFmpeg、NSFW、超分与语音组件，无需手动整理文件。"
+  },
+  "fixedReferences": {
+    "github": "https://github.com/guliacer/SuYan/releases/download/dependency-sources/dependency-sources.json",
+    "r2": "https://updates.guliacer.dpdns.org/suyan-updates/dependency-sources.json"
+  }
+}

@@ -30,6 +30,8 @@ Keep artwork, videos, prompts, categories, tags, and creative plans together so 
 | [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | All four `v0.5.0` packages | Extraction code: `bf8y` |
 | [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a) | All four `v0.5.0` packages | View and download directly |
 
+> Note: v0.5.0 is a historical four-package release. Starting with v0.5.1, official releases provide just an installer and a portable ZIP, neither with optional components. When needed, download optional component packages from the release-page cloud drives and install them yourself.
+
 <br />
 
 <img src="./photo/readme/library.png" alt="SuYan library" width="100%" />
@@ -177,20 +179,23 @@ When the generation task finishes, SuYan sends a completion notification through
 
 The current stable release is [v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0) (2026-12-09). See the [changelog](#changelog) for changes since the previous public release, v0.4.6.
 
-| Format | Without optional components | Full local components |
-| --- | --- | --- |
-| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-lite.exe) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-full.exe) |
-| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-lite.zip) | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-full.zip) |
+Starting with v0.5.1, official releases provide just two packages — an installer and a portable ZIP — neither with optional components. If needed, download optional component packages from the release-page Baidu or Quark cloud drives and install them yourself. The links below are the packages without optional components from the current stable v0.5.0 release:
 
-- **Without optional components**: Includes the Electron, Sharp, and Rust Core components required to run the app. FFmpeg and NSFW components can be installed in the app when needed.
-- **Full local components**: Covers all six local dependency groups: FFmpeg, sharp/libvips, NSFW with ONNX Runtime, all 11 Real-CUGAN models, the complete Real-ESRGAN runtime and models, and sherpa-onnx with the smallest Zipformer 14M int8 speech model. Only `zipformer-14m-int8` is preinstalled; larger speech models remain optional downloads. Online image generation requires your own service configuration.
+| Format | Download |
+| --- | --- |
+| Installer | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-lite.exe) |
+| Portable ZIP | [Download](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-lite.zip) |
 
-Both mirrors have been updated with all four v0.5.0 packages:
+- **Neither package includes optional components**: They include the Electron, sharp/libvips, Rust Core and speech runtime required to run the app, but not FFmpeg, NSFW, upscaling or speech models.
+- **Install dependencies yourself**: If needed, download FFmpeg, local NSFW (with ONNX Runtime), Real-CUGAN, Real-ESRGAN or sherpa-onnx speech model packages from the cloud drives below and install them yourself following the component instructions. Online image generation requires your own service configuration.
+- **Fixed dependency references**: All dependency links come from a single `dependency-sources.json` manifest bundled with the app, with fixed copies on the [GitHub asset release](https://github.com/guliacer/SuYan/releases/tag/dependency-sources) and the update source. Link changes update only those two locations — no app reinstall needed.
 
-- [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): choose the installer / portable format and component edition by filename.
-- [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA): extraction code `bf8y`; choose the matching version directory.
+Mirror downloads are available from cloud drives:
 
-GitHub uses English asset filenames while the mirrors retain Chinese names; the four application packages have identical contents and SHA-256 hashes. Use the checksum list provided by the download channel. For GitHub, verify downloads against [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
+- [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): choose the installer / portable format by filename.
+- [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA): extraction code `bf8y`.
+
+GitHub uses English asset filenames while the mirrors retain Chinese names. Verify downloads with the channel's [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
 
 Run the installer and choose an installation directory, or extract the portable ZIP to a writable directory and run `素言.exe`. The app creates local `data\` and `logs\` folders on first launch. Before upgrading, quit SuYan and copy the complete existing `data\` folder outside the application directory; restore it after upgrading as needed.
 

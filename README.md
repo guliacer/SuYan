@@ -30,6 +30,8 @@
 | [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | `v0.5.0` 四版本镜像 | 提取码：`bf8y` |
 | [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a) | `v0.5.0` 四版本镜像 | 直接查看并下载 |
 
+> 注：v0.5.0 为历史四包版本。自 v0.5.1 起，正式包只有安装版与便携版两个不含可选依赖的包；需要依赖时，请从发布页的百度网盘或夸克网盘下载组件包并自行安装。
+
 <br />
 
 <img src="./photo/readme/library.png" alt="素言素材浏览界面" width="100%" />
@@ -178,20 +180,23 @@
 
 当前正式版为 [v0.5.0](https://github.com/guliacer/SuYan/releases/tag/v0.5.0)（2026-12-09），相较上一公开版 v0.4.6 的变化见[更新日志](#更新日志)。
 
-| 使用方式 | 无依赖版 | 完整依赖版 |
-| --- | --- | --- |
-| 安装版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-lite.exe) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-full.exe) |
-| 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-lite.zip) | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-full.zip) |
+自 v0.5.1 起，正式包只提供**安装版**与**便携版**两个不含可选依赖的包；需要可选依赖时，请从下方百度网盘或夸克网盘下载组件包并自行安装。下表链接为当前正式版 v0.5.0 中不含可选依赖的两个包，用法一致：
 
-- **无依赖版**：包含软件启动必需的 Electron、Sharp 和 Rust Core，不预装 FFmpeg、NSFW 等可选组件，可在软件中按需安装。
-- **完整依赖版**：包含六类本地依赖：FFmpeg、sharp/libvips、本地 NSFW（含 ONNX Runtime）、Real-CUGAN 全部 11 个模型、Real-ESRGAN 完整运行组件与全部模型、sherpa-onnx 运行时及最小 Zipformer 14M int8 语音模型。语音只预装 `zipformer-14m-int8`，更大的模型可按需安装；在线 AI 生图仍需自行配置服务。
+| 使用方式 | 下载 |
+| --- | --- |
+| 安装版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Installer-lite.exe) |
+| 便携版 | [下载](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SuYan-v0.5.0-Portable-lite.zip) |
 
-GitHub 下载较慢时，可使用已同步 v0.5.0 四种 Windows 包的网盘镜像：
+- **两个包均不含可选依赖**：包含软件启动必需的 Electron、sharp/libvips、Rust Core 与语音运行时，不预装 FFmpeg、NSFW、超分与语音模型。
+- **依赖自行安装**：需要 FFmpeg、本地 NSFW（含 ONNX Runtime）、Real-CUGAN、Real-ESRGAN 或 sherpa-onnx 语音模型时，请从下方网盘下载对应离线组件包，并按组件说明自行安装。在线 AI 生图仍需自行配置服务。
+- **依赖地址固定引用**：所有依赖地址来自唯一的依赖信息文件 `dependency-sources.json`，随应用内置，并在 [GitHub 固定发布资产](https://github.com/guliacer/SuYan/releases/tag/dependency-sources) 与更新源各存一份固定引用。地址变更只更新这两处，无需重新安装软件。
 
-- [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a)：按文件名选择安装版 / 便携版和依赖版本。
-- [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA)：提取码 `bf8y`，选择对应的四版本目录。
+GitHub 下载较慢时，可使用网盘镜像：
 
-GitHub 附件使用英文文件名，网盘保留中文名；四个程序包内容及 SHA-256 完全一致。下载后可对照对应渠道随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。
+- [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a)：按文件名选择安装版 / 便携版。
+- [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA)：提取码 `bf8y`。
+
+GitHub 附件使用英文文件名，网盘保留中文名。下载后可对照对应渠道随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.0/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。
 
 安装版按向导选择目录后启动；便携版解压到可写目录后运行 `素言.exe`。首次启动会在软件目录创建 `data\` 和 `logs\`。升级前请退出软件，将原目录中完整的 `data\` 文件夹复制到软件目录之外，升级后按需恢复。
 

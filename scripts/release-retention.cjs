@@ -63,8 +63,8 @@ async function hashFile(file) {
   return hash.digest("hex");
 }
 function artifactNames(pkg, version) {
-  return ["lite", "full"].flatMap((edition) => [false, true].map((installer) => releaseArtifactName(edition, installer)
-    .replace("${productName}", pkg.build.productName).replace("${version}", version).replace("${arch}", "x64").replace("${ext}", installer ? "exe" : "zip")));
+  return [false, true].map((installer) => releaseArtifactName("lite", installer)
+    .replace("${productName}", pkg.build.productName).replace("${version}", version).replace("${arch}", "x64").replace("${ext}", installer ? "exe" : "zip"));
 }
 async function retainCurrentRelease(projectRoot) {
   const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
@@ -79,7 +79,7 @@ async function retainCurrentRelease(projectRoot) {
     return [match[2], match[1]];
   }));
   const names = artifactNames(pkg, pkg.version);
-  if (checksums.size !== 4 || names.some((name) => !checksums.has(name))) throw new Error("All four current release checksums are required.");
+  if (checksums.size !== 2 || names.some((name) => !checksums.has(name))) throw new Error("Both current release checksums are required.");
   for (const name of names) {
     const file = path.join(current, name);
     assertContained(current, file);

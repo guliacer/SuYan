@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
-const { releaseArtifactName, verifyReleaseComponentSources } = require("./release-editions.cjs");
+const { releaseArtifactName } = require("./release-editions.cjs");
 const { verifyReleaseEdition } = require("./verify-release-editions.cjs");
 const { generate: generateUpdateRelease } = require("./generate-update-release.cjs");
 const { resolveUpdateBaseUrl } = require("./update-release-target.cjs");
@@ -61,10 +61,6 @@ async function main() {
   }
   const collectDir = args.length === 2 ? path.resolve(args[1]) : null;
   if (process.platform !== "win32" || process.arch !== "x64") throw new Error("此脚本需要 Windows x64 构建环境。");
-  const sourceDir = process.env.SUYAN_COMPONENT_RELEASE_DIR;
-  if (!sourceDir || !fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
-    throw new Error("请通过 SUYAN_COMPONENT_RELEASE_DIR 指定签名组件备份目录。");
-  }
   const pkg = JSON.parse(fs.readFileSync(path.join(projectRoot, "package.json"), "utf8"));
   const baseUrl = resolveUpdateBaseUrl();
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+/, "Z");
@@ -80,8 +76,6 @@ async function main() {
   const deliveryRoot = path.join(projectRoot, "release", "素言-各个版本");
   const deliveryDir = path.join(deliveryRoot, "素言-v" + pkg.version);
   if (fs.existsSync(deliveryDir)) throw new Error("交付目录已存在，请勿覆盖已有发布产物。");
-  // Fail on any missing group or model before cleanup and the first package build.
-  verifyReleaseComponentSources(projectRoot, path.resolve(sourceDir));
   // Experience QA must pass before cleanup or creation of any release artifact.
   const experienceResult = spawnSync(process.execPath, [path.join(__dirname, "check-release-experience.cjs")], {
     cwd: projectRoot, stdio: "inherit", windowsHide: true,
@@ -101,28 +95,26 @@ async function main() {
   const stageRoot = path.join(projectRoot, "release-next");
   if (!collectDir) fs.mkdirSync(stageRoot, { recursive: true });
   const buildDir = collectDir || fs.mkdtempSync(path.join(stageRoot, "editions-" + stamp + "-"));
+  const outputDir = buildDir;
   const artifacts = [];
   const verification = [];
-  for (const edition of ["lite", "full"]) {
-    const outputDir = path.join(buildDir, edition);
-    if (!collectDir) {
-      console.log(`\nBuilding clean ${edition} edition: ${outputDir}`);
-      const result = spawnSync("pnpm.cmd", ["package:win:release"], {
-        cwd: projectRoot, shell: true, stdio: "inherit",
-        env: { ...process.env, SUYAN_PACKAGE_CONFIRMED: "1", SUYAN_RELEASE_EDITION: edition,
-          SUYAN_COMPONENT_RELEASE_DIR: path.resolve(sourceDir),
-          PROMPT_PACKAGE_OUTPUT_DIR: path.relative(projectRoot, outputDir) },
-      });
-      if (result.error || result.status !== 0) throw result.error || new Error(`${edition} 版本打包失败：${result.status}`);
-    }
-    verification.push(...await verifyReleaseEdition(projectRoot, outputDir, edition));
-    for (const installer of [false, true]) {
-      const name = releaseArtifactName(edition, installer).replace("${productName}", pkg.build.productName)
-        .replace("${version}", pkg.version).replace("${arch}", "x64").replace("${ext}", installer ? "exe" : "zip");
-      const file = path.join(outputDir, name);
-      if (!fs.existsSync(file)) throw new Error(`缺少产物：${name}`);
-      artifacts.push({ name, file, bytes: fs.statSync(file).size, sha256: await fileHash(file) });
-    }
+  const edition = "lite"; // 无依赖版：不 stage 任何可选组件，依赖由用户在软件内按需安装。
+  if (!collectDir) {
+    console.log(`\nBuilding dependency-free release: ${outputDir}`);
+    const result = spawnSync("pnpm.cmd", ["package:win:release"], {
+      cwd: projectRoot, shell: true, stdio: "inherit",
+      env: { ...process.env, SUYAN_PACKAGE_CONFIRMED: "1", SUYAN_RELEASE_EDITION: edition,
+        PROMPT_PACKAGE_OUTPUT_DIR: path.relative(projectRoot, outputDir) },
+    });
+    if (result.error || result.status !== 0) throw result.error || new Error(`发布版打包失败：${result.status}`);
+  }
+  verification.push(...await verifyReleaseEdition(projectRoot, outputDir, edition));
+  for (const installer of [false, true]) {
+    const name = releaseArtifactName(edition, installer).replace("${productName}", pkg.build.productName)
+      .replace("${version}", pkg.version).replace("${arch}", "x64").replace("${ext}", installer ? "exe" : "zip");
+    const file = path.join(outputDir, name);
+    if (!fs.existsSync(file)) throw new Error(`缺少产物：${name}`);
+    artifacts.push({ name, file, bytes: fs.statSync(file).size, sha256: await fileHash(file) });
   }
   const pendingDelivery = path.join(buildDir, "delivery");
   fs.mkdirSync(pendingDelivery);
@@ -131,13 +123,14 @@ async function main() {
   fs.writeFileSync(path.join(pendingDelivery, "verification.json"), JSON.stringify(verification, null, 2) + "\n", "utf8");
   fs.writeFileSync(path.join(pendingDelivery, "版本说明.txt"), [
     `素言 v${pkg.version} / Windows x64 / ${new Date().toLocaleString("zh-CN")}`,
-    "", "四个包均不携带作者的素材、账号、API 密钥、设置或日志。",
+    "", "两个包均不携带作者的素材、账号、API 密钥、设置或日志。",
     "便携版：解压到可写目录后运行 素言.exe。安装版：运行 exe，按向导选择安装位置。",
-    "无依赖版：保留 Electron、sharp/libvips、Rust Core 等软件必需运行组件；FFmpeg、NSFW、超分和语音模型可在软件中按需安装。",
-    "完整依赖版：六类依赖齐全，包括 FFmpeg、sharp/libvips、本地 NSFW（含 ONNX Runtime）、Real-CUGAN 全部 11 个模型、Real-ESRGAN 完整运行组件与全部模型、sherpa-onnx 运行时及最小 Zipformer 14M int8 语音模型。",
-    "语音只预装 zipformer-14m-int8；更大的语音模型由用户在软件中按需安装。",
-    "可选依赖位于 data/components；sharp 与语音运行时随应用内置。组件目录只含公共运行文件。",
-    "AI 在线生成及账号登录仍需联网，完整依赖版不包含在线生图模型或 API 额度。",
+    "两个包均不含可选依赖：保留 Electron、sharp/libvips、Rust Core 等软件必需运行组件；FFmpeg、本地 NSFW、Real-CUGAN、Real-ESRGAN 和语音模型需在软件内「依赖下载与安装」按需安装，或下载网盘中的离线组件包导入。",
+    "依赖下载地址：打开软件 →「依赖下载与安装」，按提示在线安装；离线包见依赖信息文件 dependency-sources.json（固定地址，随包内置且长期有效）：",
+    "  GitHub 固定引用：https://github.com/guliacer/SuYan/releases/download/dependency-sources/dependency-sources.json",
+    "  R2 固定引用：https://updates.guliacer.dpdns.org/suyan-updates/dependency-sources.json",
+    "sharp 与语音运行时随应用内置；可选依赖安装后位于 data/components。",
+    "AI 在线生成及账号登录仍需联网，安装包不包含在线生图模型或 API 额度。",
     "首次使用会创建本地 data 和 logs。升级到原软件目录会保留用户原有数据；无数据不表示清除旧安装数据。",
     "", ...artifacts.map((a) => `${a.name}  ${(a.bytes / 1024 / 1024).toFixed(1)} MiB`),
     "", "SHA256SUMS.txt 用于校验下载是否完整。", "",
@@ -146,7 +139,7 @@ async function main() {
   fs.mkdirSync(deliveryRoot, { recursive: true });
   if (fs.existsSync(deliveryDir)) throw new Error("交付目录已存在，请勿覆盖已有发布产物。");
   await promoteDeliveryDirectory(pendingDelivery, deliveryDir);
-  // Only remove automatically created build stages after the four verified packages are durable.
+  // Only remove automatically created build stages after the two verified packages are durable.
   const cleanup = { staging: collectDir ? "kept-explicit-collect-directory" : removeBuildDirectory(projectRoot, buildDir),
     retention: await retainCurrentRelease(projectRoot) };
   console.log(JSON.stringify({ deliveryDir, artifacts: artifacts.map(({ file, ...artifact }) => ({ ...artifact, file: path.join(deliveryDir, artifact.name) })), cleanup }, null, 2));
