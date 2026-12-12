@@ -27,8 +27,8 @@
 | 方式 | 可查看版本 | 说明 |
 | --- | --- | --- |
 | [GitHub Release v0.5.1](https://github.com/guliacer/SuYan/releases/tag/v0.5.1) | `v0.5.1` | 当前正式版本，提供安装版与便携版两个包 |
-| [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | 可选依赖组件包 | 提取码：`bf8y` |
-| [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a) | 可选依赖组件包 | 直接查看并下载 |
+| [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | `v0.5.1` 双版本镜像 + 可选依赖组件包 | 提取码：`bf8y` |
+| [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a) | `v0.5.1` 双版本镜像 + 可选依赖组件包 | 直接查看并下载 |
 
 > 注：v0.5.0 及更早为四包版本，已作为历史版本保留。自 v0.5.1 起，正式包只有安装版与便携版两个不含可选依赖的包；需要依赖时，请从上方网盘下载组件包并自行安装。
 
@@ -191,9 +191,9 @@
 - **依赖自行安装**：需要 FFmpeg、本地 NSFW（含 ONNX Runtime）、Real-CUGAN、Real-ESRGAN 或 sherpa-onnx 语音模型时，请从下方网盘下载对应离线组件包，并按组件说明自行安装。在线 AI 生图仍需自行配置服务。
 - **依赖地址固定引用**：所有依赖地址来自唯一的依赖信息文件 `dependency-sources.json`，随应用内置，并在 [GitHub 固定发布资产](https://github.com/guliacer/SuYan/releases/tag/dependency-sources) 与更新源各存一份固定引用。地址变更只更新这两处，无需重新安装软件。
 
-GitHub 下载较慢时，可使用网盘镜像：
+GitHub 下载较慢时，可使用网盘镜像（同一目录下同时提供 `v0.5.1` 的安装版、便携版与可选依赖组件包）：
 
-- [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a)：按文件名选择安装版 / 便携版。
+- [夸克网盘](https://pan.quark.cn/s/5d22e38ac71a)：按文件名选择安装版 / 便携版，或下载组件包。
 - [百度网盘](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA)：提取码 `bf8y`。
 
 GitHub 附件使用英文文件名，网盘保留中文名。下载后可对照对应渠道随附的 [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.1/SHA256SUMS.txt) 校验；版本说明和验证报告也随包提供。发行包不包含个人素材、账号凭据、API Key、设置或日志。

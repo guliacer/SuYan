@@ -27,8 +27,8 @@ Keep artwork, videos, prompts, categories, tags, and creative plans together so 
 | Source | Available version | Notes |
 | --- | --- | --- |
 | [GitHub Release v0.5.1](https://github.com/guliacer/SuYan/releases/tag/v0.5.1) | `v0.5.1` | Current stable release; installer and portable ZIP |
-| [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | Optional component packages | Extraction code: `bf8y` |
-| [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a) | Optional component packages | View and download directly |
+| [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA) | `v0.5.1` both packages + optional components | Extraction code: `bf8y` |
+| [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a) | `v0.5.1` both packages + optional components | View and download directly |
 
 > Note: v0.5.0 and earlier were four-package releases, kept as historical versions. Starting with v0.5.1, official releases provide just an installer and a portable ZIP, neither with optional components. When needed, download optional component packages from the cloud drives above and install them yourself.
 
@@ -190,9 +190,9 @@ Starting with v0.5.1, official releases provide just two packages — an install
 - **Install dependencies yourself**: If needed, download FFmpeg, local NSFW (with ONNX Runtime), Real-CUGAN, Real-ESRGAN or sherpa-onnx speech model packages from the cloud drives below and install them yourself following the component instructions. Online image generation requires your own service configuration.
 - **Fixed dependency references**: All dependency links come from a single `dependency-sources.json` manifest bundled with the app, with fixed copies on the [GitHub asset release](https://github.com/guliacer/SuYan/releases/tag/dependency-sources) and the update source. Link changes update only those two locations — no app reinstall needed.
 
-Mirror downloads are available from cloud drives:
+Mirror downloads are available from cloud drives (the same folder holds the `v0.5.1` installer, portable ZIP and optional component packages):
 
-- [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): choose the installer / portable format by filename.
+- [Quark Drive](https://pan.quark.cn/s/5d22e38ac71a): choose the installer / portable format by filename, or download a component package.
 - [Baidu Netdisk](https://pan.baidu.com/s/1clGqo2sebMwzt3WhwESWQA): extraction code `bf8y`.
 
 GitHub uses English asset filenames while the mirrors retain Chinese names. Verify downloads with the channel's [SHA256SUMS.txt](https://github.com/guliacer/SuYan/releases/download/v0.5.1/SHA256SUMS.txt); version information and verification reports are included. Packages contain no personal materials, account credentials, API keys, settings, or logs.
